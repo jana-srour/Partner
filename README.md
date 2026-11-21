@@ -1,150 +1,215 @@
 # PARTNER
 
-**PARTNER** is a proprietary restaurant technology platform developed by **Novera Labs**.
+### A connected digital experience for modern restaurants
 
-The platform is designed to help restaurants build a modern digital menu experience while bringing essential customer-facing and restaurant management capabilities together in one unified system.
+**Digital menus. Customer ordering. Restaurant operations. All in one place.**
 
-## Product Overview
+*A product by Novera Labs*
 
-PARTNER provides restaurants with a digital platform for presenting their menus, connecting with customers, managing orders, maintaining restaurant content, and controlling their digital operations.
+---
 
-The platform combines a **customer-facing digital menu** with a **private restaurant management workspace**, allowing restaurants to manage their digital presence from a centralized environment.
+## About PARTNER
 
-## Core Capabilities
+**PARTNER** is a restaurant technology platform developed by **Novera Labs**. It brings a restaurant's digital presence and day-to-day management tools together in one connected platform.
 
-### Digital Menu
+Restaurants can create a branded digital menu, let customers browse and place orders, and manage important operations from a private workspace.
 
-Restaurants can create and manage a modern digital menu with:
+> **ONE PLATFORM. TWO CONNECTED EXPERIENCES.**
+>
+> **Public Menu** — a simple, mobile-friendly way for customers to explore a restaurant and place orders.
+>
+> **Restaurant Workspace** — a private environment for authorized restaurant users to manage menus, orders, staff, branches, pricing, and more.
 
-* Categories and menu items
-* Item availability
-* Pricing
-* Discounts and promotions
-* Extras and sauces
-* Restaurant branding
-* Custom themes
-* QR-based access
+## What PARTNER Offers
 
-### Customer Ordering
+### 🍽️ 1. Digital Menu
 
-The public menu provides customers with a streamlined ordering experience, including:
+A customizable digital menu designed to present each restaurant's offering clearly and beautifully.
 
-* Menu browsing
-* Item selection
-* Quantity management
-* Extras and sauces
-* Cart management
-* Order submission
-* WhatsApp-based ordering
+- Categories, dishes, descriptions, and images
+- Item availability, sizes, and extras
+- Menu pricing and discounts
+- Restaurant details and branding
+- QR access to the public menu
+- Branch-aware menu presentation
 
-### Restaurant Operations
+### 🛒 2. Customer Ordering
 
-The management platform provides tools for day-to-day restaurant operations, including:
+A convenient ordering experience built around the public menu.
 
-* Operational dashboard
-* Order management
-* Menu management
-* Pricing and promotions
-* Team management
-* Role-based permissions
-* QR Studio
-* Restaurant settings and customization
+- Browse categories and menu items
+- Customize selections with sizes and extras
+- Choose quantities and manage a cart
+- Submit orders through supported channels
+- Provide customer contact and delivery details
+- WhatsApp-based ordering and order communication
+- Branch selection for supported multi-location restaurants
 
-### Restaurant Branding
+### 📊 3. Restaurant Workspace
 
-PARTNER is designed to adapt to each restaurant rather than presenting every business with the same generic interface.
+A centralized environment for managing restaurant activity.
 
-Restaurants can customize elements of their digital presence, including branding, visual themes, restaurant information, and customer-facing menu presentation.
+- Dashboard and performance overview
+- Order management, editing, and cancellation
+- Kitchen preparation workflow
+- Menu and item management
+- Restaurant settings and workspace appearance
+- Team management and staff permissions
+- Branch management and assignments
 
-## Platform Experience
+### 🎨 4. Public Menu Studio & QR Design
 
-PARTNER consists of two connected experiences:
+Tools that help each restaurant create a recognizable digital identity.
 
-**Restaurant Workspace**
+- Public menu themes and visual customization
+- Storefront layout and presentation
+- Restaurant branding and information
+- Promotional and advertising banners
+- Custom QR code design
+- High-resolution QR export
 
-A private management environment where authorized restaurant users can manage their restaurant's digital menu, orders, team, pricing, branding, and other available operational tools.
+### 💳 5. Pricing & Promotions
 
-**Public Menu**
+Pricing tools for restaurants that need more control over their menu and offers.
 
-A customer-facing experience optimized for QR codes and mobile devices, allowing customers to browse a restaurant's menu and place orders through supported ordering channels.
+- Menu price adjustments
+- Discount configuration
+- Combo pricing
+- Time-based promotions
+- Pricing history and adjustment records
 
-## Subscription Model
+*Pricing and promotion features are included with the Enterprise plan.*
 
-PARTNER operates as a SaaS platform with subscription-based access.
+### 🧾 6. Orders, Receipts & Printers
 
-The current subscription structure includes:
+Tools that connect digital order handling with restaurant workflows.
 
-| Plan           | Positioning                                               |
-| -------------- | --------------------------------------------------------- |
-| **Starter**    | Essential digital menu and QR capabilities                |
-| **Pro**        | Menu management plus core restaurant operations           |
-| **Enterprise** | Full platform capabilities and advanced operational tools |
+- Order preparation and management views
+- Customizable receipt presentation
+- Restaurant branding and details on receipts
+- Printer discovery and configuration
+- Support for compatible Wi-Fi/network, USB/cable, and Bluetooth printer workflows
 
-New restaurants receive a **7-day trial period** with access to the platform's implemented capabilities.
+*Printer compatibility depends on the printer model, connection method, local network, and deployment environment.*
 
-Subscription access determines which restaurant management features are available to each account.
+### 📈 7. Reports & Analytics
 
-## Billing
+A dedicated reporting area for reviewing restaurant activity.
 
-PARTNER uses **Paddle** as its payment and subscription infrastructure.
+- Sales and order reports
+- Menu performance
+- Customer reports
+- Pricing and promotion reports
+- Branch and operations reports
+- Data export tools
 
-The platform supports:
+### 👥 8. Team & Branch Management
 
-* Monthly subscriptions
-* Yearly subscriptions
-* Automatic recurring billing
-* Subscription management
-* Subscription cancellation
-* Billing management
-* Subscription status synchronization
+Workspace access designed around restaurant teams and subscription levels.
+
+- Team member management
+- Staff roles and custom positions
+- Role-based permissions
+- Branch-specific assignments
+- Plan-based team member limits
+
+## The PARTNER Experience
+
+| **Public Menu** | **Restaurant Workspace** |
+|:---|:---|
+| Customer-facing and mobile-friendly | Private workspace for authorized users |
+| Menu browsing and item customization | Menu, order, and restaurant management |
+| Cart and supported order submission | Team, permissions, and branch management |
+| Restaurant branding and QR access | Reports, pricing, settings, and operational tools |
+
+## Plans & Subscriptions
+
+PARTNER is offered as a subscription-based SaaS platform, with plans designed for different restaurant needs.
+
+| Plan | Best suited for | Team allowance |
+|:---|:---|:---|
+| **Starter** | Digital menu, public menu, QR Studio, and essential workspace features | Owner + 1 member |
+| **Pro** | Daily restaurant operations, orders, WhatsApp, printing, reports, and Menu Studio | Owner + 4 members |
+| **Enterprise** | Pro features plus branches, advanced pricing, promotions, and multi-location reporting | Unlimited members |
+
+### Subscription Pricing
+
+| Plan | Monthly billing | Yearly billing |
+|:---|---:|---:|
+| **Starter** | **$19/month** | **$180/year** |
+| **Pro** | **$39/month** | **$360/year** |
+| **Enterprise** | **$79/month** | **$720/year** |
+
+**15-day trial:** New restaurants receive a 15-day trial. During an active trial, the platform provides access to the implemented feature set. After the trial, access is determined by the subscription status and selected plan.
+
+*Inventory Management is listed as a coming-soon capability and should not be considered generally available at this time.*
+
+## Billing & Account Management
+
+PARTNER uses **Paddle** for payment infrastructure and subscription-related workflows.
+
+The platform includes:
+
+- Monthly and yearly checkout options
+- Customer billing portal access
+- Payment event and webhook processing
+- Subscription status synchronization
+- Subscription cancellation handling
+- Trial and subscription lifecycle management
+
+Billing and cancellation behavior follows the active Paddle configuration and the subscription terms presented to customers.
+
+PARTNER also includes restaurant account deactivation and scheduled data-removal workflows. Scheduled processing depends on the required production configuration.
 
 ## Technology
 
-PARTNER is built using a modern web application stack, including:
+PARTNER is built with a modern web technology stack.
 
-* **Next.js**
-* **React**
-* **TypeScript**
-* **Tailwind CSS**
-* **Supabase**
-* **Paddle**
-* **Lucide React**
+| Area | Technologies |
+|:---|:---|
+| Web platform | Next.js, React, TypeScript |
+| UI and styling | Tailwind CSS, Motion, Lucide React |
+| Backend services | Supabase |
+| Payments | Paddle |
+| 3D and visual effects | Three.js, React Three Fiber, Drei, Postprocessing |
+| QR and image export | QR code tooling, html-to-image |
+| Spreadsheet exports | xlsx-js-style |
 
-The platform is designed with a modular architecture that allows additional restaurant capabilities and services to be introduced over time.
+## Product Principles
 
-## Product Philosophy
-
-PARTNER is built around several principles:
-
-**Simplicity**
-Restaurant teams should be able to manage their digital presence without unnecessary complexity.
-
-**Modern Customer Experience**
-The public menu should feel like a polished digital product rather than a traditional PDF or static webpage.
-
-**Restaurant Identity**
-Each restaurant should be able to maintain its own identity, branding, and visual experience.
-
-**Operational Efficiency**
-Customer-facing experiences and restaurant management tools should work together rather than existing as disconnected systems.
-
-**Scalability**
-The platform is designed to evolve from a digital menu solution into a broader restaurant technology platform.
+- **Simple to use** — essential tools should be accessible without unnecessary complexity.
+- **Customer-first** — the public menu should feel like a modern digital product.
+- **Brand-led** — every restaurant should be able to express its own identity.
+- **Connected operations** — customer-facing experiences and restaurant tools should work together.
+- **Built to grow** — the platform can evolve as restaurant needs become more advanced.
 
 ## Security & Access
 
-PARTNER is proprietary commercial software.
+PARTNER provides authenticated restaurant workspaces, owner and staff access controls, role-based permissions, and server-side handling for privileged operations.
 
-Source code, infrastructure configuration, database architecture, internal APIs, authentication systems, billing configuration, credentials, and production systems are restricted to authorized personnel.
-
-Sensitive credentials and production configuration are maintained outside the source repository.
+Sensitive credentials and production configuration are maintained outside the public product overview. Internal systems and restricted management capabilities are intended for authorized users and maintainers only.
 
 ## Development
 
-This repository contains the source code for the PARTNER platform.
+This repository contains the source code for the PARTNER platform. Internal implementation details, database definitions, infrastructure configuration, deployment procedures, and operational documentation are intentionally not covered in this README.
 
-Development, infrastructure, database, deployment, and operational procedures are intended for authorized maintainers and contributors.
+---
 
-Detailed internal implementation and infrastructure documentation is intentionally excluded from this repository.
+## © Ownership & Intellectual Property
 
-## Ownership
+**PARTNER is a proprietary software product developed and owned by Novera Labs.**
+
+The PARTNER name, product identity, original source code, application design, user interface, visual presentation, documentation, and proprietary product materials are protected by applicable intellectual property laws.
+
+All rights are reserved by **Novera Labs**, except for third-party libraries and services, which remain subject to their respective licenses and terms.
+
+Access to this repository does not grant ownership or usage rights. No person or organization may copy, reproduce, modify, redistribute, publish, sublicense, sell, or commercially exploit PARTNER or its proprietary materials without prior written authorization from Novera Labs.
+
+For licensing and permissions: **novera.labs1@gmail.com**
+
+---
+
+**PARTNER**  
+*A connected digital experience for restaurants.*
+
+**© 2026 Novera Labs. All rights reserved.**
