@@ -31,12 +31,29 @@ export async function POST(request: Request) {
   });
   const { data: membership } = await admin
     .from('restaurant_members')
-    .select('role, branch_id')
+    .select('role, branch_id, position_id')
     .eq('restaurant_id', body.restaurantId)
     .eq('user_id', user.id)
     .maybeSingle();
 
   if (!membership) return NextResponse.json({ error: 'You are not a member of this restaurant.' }, { status: 403 });
+
+  const normalizedRole = membership.role?.toLowerCase().trim() || '';
+  const isOwnerOrAdmin = normalizedRole === 'owner' || normalizedRole === 'admin';
+  if (!isOwnerOrAdmin) {
+    if (!membership.position_id) {
+      return NextResponse.json({ error: 'You do not have permission to cancel orders.' }, { status: 403 });
+    }
+    const { data: position } = await admin
+      .from('restaurant_roles')
+      .select('can_manage_orders')
+      .eq('id', membership.position_id)
+      .eq('restaurant_id', body.restaurantId)
+      .maybeSingle();
+    if (!position?.can_manage_orders) {
+      return NextResponse.json({ error: 'You do not have permission to cancel orders.' }, { status: 403 });
+    }
+  }
 
   const { data: order } = await admin
     .from('orders')
@@ -48,7 +65,7 @@ export async function POST(request: Request) {
   if (!order) return NextResponse.json({ error: 'Order not found.' }, { status: 404 });
 
   const isAllBranchOwner =
-    membership.role?.toLowerCase().trim() === 'owner' &&
+    normalizedRole === 'owner' &&
     membership.branch_id === null;
   if (!isAllBranchOwner && (!membership.branch_id || order.branch_id !== membership.branch_id)) {
     return NextResponse.json({ error: 'This order belongs to another branch.' }, { status: 403 });

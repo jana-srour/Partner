@@ -4,8 +4,10 @@ import Link from 'next/link';
 import { ArrowRight, Check } from 'lucide-react';
 import { useState } from 'react';
 import {
+  TRIAL_DAYS,
   billingFeatureLabels,
   billingPlans,
+  formatTeamMemberAllowance,
   type BillingPlan,
 } from '@/lib/billing/plans';
 
@@ -30,7 +32,7 @@ export default function LandingPricing() {
               <span className="text-white/45">Scale when you’re ready.</span>
             </h2>
             <p className="mt-4 max-w-xl text-sm leading-7 text-white/50">
-              Every new restaurant gets seven days of full platform access. Try the workspace, then choose a plan from Billing.
+              Every new restaurant gets {TRIAL_DAYS} days of free full platform access. Try the workspace, then choose a plan from Billing.
             </p>
           </div>
 
@@ -54,9 +56,7 @@ export default function LandingPricing() {
             const details = billingPlans[plan];
             const price = interval === 'monthly' ? details.monthlyPrice : details.yearlyPrice;
             const isPro = plan === 'pro';
-            const memberAllowance = details.teamMemberLimit === null
-              ? 'Unlimited workspace accounts'
-              : `${details.teamMemberLimit} workspace ${details.teamMemberLimit === 1 ? 'account' : 'accounts'}${details.teamMemberLimit > 1 ? ', including the owner' : ''}`;
+            const memberAllowance = formatTeamMemberAllowance(details.teamMemberLimit);
 
             return (
               <article
@@ -111,7 +111,7 @@ export default function LandingPricing() {
                   href="/signup"
                   className={`mt-6 inline-flex min-h-11 items-center justify-center gap-2 rounded-md px-4 py-3 text-xs font-black transition ${isPro ? 'bg-[#C9A76A] text-[#0B0B0A] hover:bg-[#D8B878]' : 'border border-white/15 text-white/80 hover:border-white/30 hover:text-white'}`}
                 >
-                  Start 7-day trial
+                  Start {TRIAL_DAYS}-day free trial
                   <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
               </article>

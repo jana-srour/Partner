@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 type ReportDateRangePickerProps = {
   period: string;
@@ -21,11 +21,15 @@ export default function ReportDateRangePicker({
 }: ReportDateRangePickerProps) {
   const [draftFrom, setDraftFrom] = useState(from);
   const [draftTo, setDraftTo] = useState(to);
+  const [syncedFrom, setSyncedFrom] = useState(from);
+  const [syncedTo, setSyncedTo] = useState(to);
 
-  useEffect(() => {
+  if (from !== syncedFrom || to !== syncedTo) {
+    setSyncedFrom(from);
+    setSyncedTo(to);
     setDraftFrom(from);
     setDraftTo(to);
-  }, [from, to]);
+  }
 
   const canApply =
     Boolean(draftFrom && draftTo) &&

@@ -1,1231 +1,2006 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpDown, CalendarClock, ChevronRight, CircleDollarSign, Filter, Percent, Search, Sparkles, Tag, TrendingDown, TrendingUp } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
-import { notifyRestaurantRealtimeSync, subscribeRestaurantRealtime } from '@/lib/live-sync';
-import { calculateAdjustedPrice, logMenuItemPricingChange, roundPrice } from '@/lib/pricing-audit';
-import { DashboardLoader } from '@/app/dashboard/components/dashboard-loader';
-import { applyRestaurantTheme, defaultRestaurantTheme, loadRestaurantTheme, subscribeRestaurantTheme } from '@/lib/restaurant-theme';
-import { PlanRequired } from '@/app/dashboard/components/plan-required';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  subscriptionAllows,
-  type BillingPlan,
-  type SubscriptionStatus,
-} from '@/lib/billing/plans';
+  ArrowDownRight,
+  ArrowUpRight,
+  BarChart3,
+  CheckCircle2,
+  Clock3,
+  DollarSign,
+  Loader2,
+  Minus,
+  RefreshCw,
+  Tag,
+  TrendingDown,
+  TrendingUp,
+  Zap,
+} from 'lucide-react';
 
-interface RestaurantSettings {
-  currency: string;
-  price_adjustment_enabled: boolean;
-  price_adjustment_mode: 'percentage' | 'fixed' | null;
-  price_adjustment_direction: 'increase' | 'decrease' | null;
-  price_adjustment_value: number | null;
-}
+import { supabase } from '@/lib/supabase';
+import {
+  getCurrentRestaurantId,
+  getReportsData,
+  type ReportCategory,
+  type ReportMenuItem,
+  type ReportMenuPricingHistory,
+  type ReportsData,
+} from '@/lib/reports/data';
+import ReportDateRangePicker from '@/components/report-date-range-picker';
 
-interface MenuPricingItem {
+type Period = '7d' | '30d' | '90d' | '12m' | 'custom';
+
+type PricingChange = {
+  id: string;
+  itemName: string;
+  categoryName: string;
+  oldPrice: number | null;
+  newPrice: number | null;
+  percentage: number | null;
+  direction: 'increase' | 'decrease' | 'unchanged';
+  createdAt: string;
+  summary: string;
+};
+
+type CategoryPricing = {
   id: string;
   name: string;
-  price: number;
-  created_at: string | null;
-  discount_type: 'percentage' | 'fixed' | null;
-  discount_value: number | null;
-  discount_enabled: boolean;
-  discount_start_at: string | null;
-  discount_end_at: string | null;
-}
-
-interface PriceHistoryEntry {
-  id: string;
-  item_name?: string;
-  old_price?: number;
-  new_price?: number;
-  direction?: 'increase' | 'decrease';
-  created_at: string;
-  summary: string;
-  type: 'restaurant' | 'computed';
-}
-
-interface PromotionHistoryEntry {
-  id: string;
-  item_name: string;
-  discount_value: number;
-  discount_type: 'percentage' | 'fixed';
-  discount_label: string;
-  status: 'Active' | 'Scheduled' | 'Expired' | 'Disabled';
-  start_at: string | null;
-  end_at: string | null;
-  created_at: string | null;
-}
-
-interface UnifiedHistoryRow {
-  id: string;
-  type: 'price' | 'price-adjustment' | 'discount' | 'promotion' | 'status';
-  source: 'restaurant' | 'menu';
-  sourceNote: string;
-  item_name: string;
-  old_value: string | number | null;
-  new_value: string | number | null;
-  action_label: string;
-  summary: string;
-  created_at: string;
-  badge: 'success' | 'warning' | 'info' | 'neutral';
-  value_kind?: 'currency' | 'percent';
-}
-
-type HistoryFilter = 'all' | 'price' | 'price-adjustment' | 'discount' | 'promotion' | 'status';
-const historyTypeRank: Record<UnifiedHistoryRow['type'], number> = {
-  'price-adjustment': 0,
-  price: 1,
-  discount: 2,
-  promotion: 3,
-  status: 4,
+  itemCount: number;
+  averagePrice: number;
+  changes: number;
+  increases: number;
+  decreases: number;
 };
 
-const emptyRestaurantSettings: RestaurantSettings = {
-  currency: 'USD',
-  price_adjustment_enabled: false,
-  price_adjustment_mode: 'percentage',
-  price_adjustment_direction: 'increase',
-  price_adjustment_value: 0,
-};
+const PERIODS: { key: Period; label: string }[] = [
+  { key: '7d', label: '7 Days' },
+  { key: '30d', label: '30 Days' },
+  { key: '90d', label: '90 Days' },
+  { key: '12m', label: '12 Months' },
+];
 
-export default function PricingPromotionsPage() {
-  const [restaurantId, setRestaurantId] = useState<string | null>(null);
-  const [restaurantName, setRestaurantName] = useState('Restaurant');
-  const [restaurantSettings, setRestaurantSettings] = useState<RestaurantSettings>(emptyRestaurantSettings);
-  const [items, setItems] = useState<MenuPricingItem[]>([]);
-  const [history, setHistory] = useState<Array<{
-    id: string;
-    action: string;
-    adjustment_mode: string;
-    adjustment_value: number;
-    currency: string;
-    description: string;
-    created_at: string;
-  }>>([]);
-  const [priceAuditHistory, setPriceAuditHistory] = useState<Array<{
-    id: string;
-    item_name: string;
-    menu_item_id: string;
-    change_type: 'price' | 'discount' | 'promotion' | 'status';
-    direction: 'increase' | 'decrease' | 'discount' | 'status';
-    old_price: number | null;
-    new_price: number | null;
-    old_discount_value: number | null;
-    new_discount_value: number | null;
-    discount_type: 'percentage' | 'fixed' | null;
-    summary: string;
-    created_at: string;
-    details: Record<string, unknown>;
-  }>>([]);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState('');
-  const [theme, setTheme] = useState(defaultRestaurantTheme);
-  const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all');
-  const [historyPage, setHistoryPage] = useState(1);
-  const [historyTotal, setHistoryTotal] = useState(0);
-  const [historyRows, setHistoryRows] = useState<UnifiedHistoryRow[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [sortField, setSortField] = useState<'created_at' | 'item_name' | 'type' | 'old_value' | 'new_value'>('created_at');
-  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
-  const [tableSearch, setTableSearch] = useState('');
-  const [planAllowed, setPlanAllowed] = useState(true);
+function normalizeCurrencyCode(currency: string | null | undefined): string {
+  const value = String(currency || '').trim().toUpperCase();
 
-  const [markupMode, setMarkupMode] = useState<'percentage' | 'fixed'>('percentage');
-  const [markupDirection, setMarkupDirection] = useState<'increase' | 'decrease'>('increase');
-  const [markupEnabled, setMarkupEnabled] = useState(false);
-  const [markupValue, setMarkupValue] = useState('5');
-
-  const pricingText = !markupEnabled
-    ? 'No restaurant-wide price adjustment is active.'
-    : markupMode === 'percentage'
-      ? `${markupDirection === 'increase' ? 'Increase' : 'Decrease'} menu prices by ${markupValue}%.`
-      : `${markupDirection === 'increase' ? 'Increase' : 'Decrease'} menu prices by ${restaurantSettings.currency || 'USD'}${markupValue}.`;
-
-  const isDiscountCurrentlyActive = (item: MenuPricingItem) => {
-    if (!item.discount_enabled || !item.discount_type || !item.discount_value || item.discount_value <= 0) {
-      return false;
-    }
-
-    const now = new Date();
-
-    if (item.discount_start_at) {
-      const startsAt = new Date(item.discount_start_at);
-      if (Number.isNaN(startsAt.getTime()) || startsAt > now) {
-        return false;
-      }
-    }
-
-    if (item.discount_end_at) {
-      const endsAt = new Date(item.discount_end_at);
-      if (Number.isNaN(endsAt.getTime()) || endsAt < now) {
-        return false;
-      }
-    }
-
-    return true;
+  const symbolMap: Record<string, string> = {
+    '$': 'USD',
+    'US$': 'USD',
+    'USD': 'USD',
+    '€': 'EUR',
+    'EUR': 'EUR',
+    '£': 'GBP',
+    'GBP': 'GBP',
+    'LBP': 'LBP',
+    'ل.ل': 'LBP',
+    'ل.ل.': 'LBP',
+    'AED': 'AED',
+    'SAR': 'SAR',
+    'QAR': 'QAR',
+    'KWD': 'KWD',
+    'BHD': 'BHD',
+    'JOD': 'JOD',
+    'EGP': 'EGP',
   };
 
-  const getDiscountLabel = (item: MenuPricingItem) => {
-    if (!item.discount_enabled || !item.discount_type || !item.discount_value) {
-      return 'No active discount';
-    }
+  return symbolMap[value] || 'USD';
+}
 
-    if (item.discount_type === 'percentage') {
-      return `${item.discount_value}% off`;
-    }
+function formatMoney(
+  value: number | null | undefined,
+  currency: string | null | undefined,
+) {
+  const amount = Number(value || 0);
+  const currencyCode = normalizeCurrencyCode(currency);
 
-    return `${restaurantSettings.currency || 'USD'}${item.discount_value} off`;
-  };
+  try {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: currencyCode,
+      maximumFractionDigits: 2,
+    }).format(amount);
+  } catch {
+    return `${currency || '$'} ${amount.toFixed(2)}`;
+  }
+}
 
-  const getBasePriceWithAdjustment = (price: number) => {
-    if (!restaurantSettings.price_adjustment_enabled || !restaurantSettings.price_adjustment_mode || !restaurantSettings.price_adjustment_direction) {
-      return price;
-    }
-
-    return calculateAdjustedPrice(
-      price,
-      restaurantSettings.price_adjustment_direction,
-      restaurantSettings.price_adjustment_mode,
-      Number(restaurantSettings.price_adjustment_value) || 0
-    );
-  };
-
-  const formatHistoryValue = (
-    value: string | number | null | undefined,
-    fallback = '—',
-    valueKind: 'currency' | 'percent' = 'currency'
-  ) => {
-    if (value === null || value === undefined || value === '') {
-      return fallback;
-    }
-
-    const numeric = Number(value);
-    if (!Number.isNaN(numeric)) {
-      if (valueKind === 'percent') {
-        return `${numeric.toFixed(2)}%`;
-      }
-
-      return `${restaurantSettings.currency || 'USD'}${Number.isInteger(numeric) ? numeric.toString() : numeric.toFixed(2)}`;
-    }
-
-    return String(value);
-  };
-
-  const historyPageCount = Math.max(1, Math.ceil(historyTotal / 15));
-
-  const loadPricing = async () => {
-    const { data: { user } } = await supabase.auth.getUser();
-
-    if (!user) {
-      setLoading(false);
-      return;
-    }
-
-    const { data: membership } = await supabase
-      .from('restaurant_members')
-      .select('restaurant_id')
-      .eq('user_id', user.id)
-      .limit(1)
-      .maybeSingle();
-
-    if (!membership?.restaurant_id) {
-      setLoading(false);
-      return;
-    }
-
-    const restaurantIdValue = membership.restaurant_id;
-      setRestaurantId(restaurantIdValue);
-
-      const { data: subscription } = await supabase
-        .from('restaurant_subscriptions')
-        .select('plan_code, status, trial_ends_at')
-        .eq('restaurant_id', restaurantIdValue)
-        .maybeSingle();
-
-      const allowed = subscriptionAllows(
-        subscription as {
-          plan_code: BillingPlan;
-          status: SubscriptionStatus;
-          trial_ends_at: string;
-        } | null,
-        'pricing'
-      );
-
-      setPlanAllowed(allowed);
-
-      if (!allowed) {
-        setLoading(false);
-        return;
-      }
-
-      const { data: restaurant } = await supabase
-        .from('restaurants')
-      .select('*')
-      .eq('id', restaurantIdValue)
-      .single();
-
-    if (restaurant) {
-      setRestaurantName(restaurant.name || 'Restaurant');
-      const nextSettings: RestaurantSettings = {
-        currency: restaurant.currency || 'USD',
-        price_adjustment_enabled: restaurant.price_adjustment_enabled === true,
-        price_adjustment_mode: restaurant.price_adjustment_mode || 'percentage',
-        price_adjustment_direction: restaurant.price_adjustment_direction || 'increase',
-        price_adjustment_value: Number(restaurant.price_adjustment_value) || 0,
-      };
-
-      setRestaurantSettings(nextSettings);
-      setMarkupMode(nextSettings.price_adjustment_mode || 'percentage');
-      setMarkupDirection(nextSettings.price_adjustment_direction || 'increase');
-      setMarkupEnabled(nextSettings.price_adjustment_enabled === true);
-      setMarkupValue(String(nextSettings.price_adjustment_value ?? '0'));
-    }
-
-    const { data: menuItems } = await supabase
-      .from('menu_items')
-      .select('id, name, price, created_at, discount_type, discount_value, discount_enabled, discount_start_at, discount_end_at')
-      .eq('restaurant_id', restaurantIdValue)
-      .order('created_at', { ascending: false });
-
-    if (menuItems) {
-      setItems(menuItems as MenuPricingItem[]);
-    }
-
-    const nextTheme = await loadRestaurantTheme(supabase, restaurantIdValue);
-    setTheme(nextTheme);
-    applyRestaurantTheme(nextTheme);
-
-    setLoading(false);
-  };
-
-  const loadHistoryPage = async () => {
-    if (!restaurantId) {
-      return;
-    }
-
-    setHistoryLoading(true);
-
-    const pageSize = 15;
-    const start = (historyPage - 1) * pageSize;
-    const end = start + pageSize - 1;
-
-    const baseRestaurantQuery = supabase
-      .from('restaurant_price_adjustment_history')
-      .select('*', { count: 'exact' })
-      .eq('restaurant_id', restaurantId)
-      .order('created_at', { ascending: false });
-
-    const baseMenuQuery = supabase
-      .from('menu_item_pricing_history')
-      .select('*', { count: 'exact' })
-      .eq('restaurant_id', restaurantId)
-      .order('created_at', { ascending: false });
-
-    const [restaurantResult, menuResult] = await Promise.all([
-      baseRestaurantQuery,
-      baseMenuQuery,
-    ]);
-
-    if (restaurantResult.error || menuResult.error) {
-      setHistoryRows([]);
-      setHistoryTotal(0);
-      setPriceAuditHistory([]);
-      setHistoryLoading(false);
-      return;
-    }
-
-    const restaurantHistory = (restaurantResult.data ?? []).filter((row) => {
-      if (historyFilter === 'price') {
-        return false;
-      }
-
-      if (historyFilter === 'price-adjustment') {
-        return row.action === 'increase' || row.action === 'decrease';
-      }
-
-      if (historyFilter === 'discount' || historyFilter === 'promotion') {
-        return row.action === 'discount' || row.action === 'promotion';
-      }
-
-      if (historyFilter === 'status') {
-        return row.action === 'disabled' || row.action === 'enabled';
-      }
-
-      return true;
-    });
-
-    const restaurantRows: UnifiedHistoryRow[] = restaurantHistory.map((row) => ({
-      id: String(row.id),
-      type: row.action === 'disabled' || row.action === 'enabled' ? 'status' : 'price-adjustment',
-      source: 'restaurant',
-      sourceNote: 'Restaurant-wide adjustment',
-      item_name: row.description || 'Restaurant-wide pricing',
-      old_value: null,
-      new_value: row.adjustment_value ?? null,
-      action_label: row.action === 'disabled' ? 'Status' : row.action === 'increase' || row.action === 'decrease' ? 'Price Adjustment' : String(row.action || 'Price'),
-      summary: row.description || 'Restaurant-wide pricing update',
-      created_at: row.created_at || new Date().toISOString(),
-      badge: row.action === 'disabled' ? 'neutral' : row.action === 'increase' ? 'success' : row.action === 'decrease' ? 'warning' : 'info',
-      value_kind: row.adjustment_mode === 'percentage' ? 'percent' : 'currency',
-    }));
-
-    const menuHistory = menuResult.data ?? [];
-    const filteredMenuHistory = menuHistory.filter((row) => {
-      if (historyFilter === 'price') {
-        return row.change_type === 'price';
-      }
-
-      if (historyFilter === 'price-adjustment') {
-        return false;
-      }
-
-      if (historyFilter === 'discount') {
-        return row.change_type === 'discount' || row.change_type === 'promotion';
-      }
-
-      if (historyFilter === 'promotion') {
-        return row.change_type === 'promotion';
-      }
-
-      if (historyFilter === 'status') {
-        return row.change_type === 'status';
-      }
-
-      return true;
-    });
-
-    setPriceAuditHistory(menuHistory as typeof priceAuditHistory);
-
-    const menuRows: UnifiedHistoryRow[] = filteredMenuHistory.map((row) => {
-      const isDiscountEvent = row.change_type === 'discount' || row.change_type === 'promotion';
-      const isPriceAdjustment = row.change_type === 'price' && row.details?.source === 'one-time-price-adjustment';
-      const kind: UnifiedHistoryRow['type'] = row.change_type === 'discount' ? 'discount' : row.change_type === 'promotion' ? 'promotion' : row.change_type === 'status' ? 'status' : 'price';
-      const discountType = row.discount_type ?? 'percentage';
-
-      return {
-        id: String(row.id),
-        type: kind,
-        source: 'menu',
-        sourceNote: isPriceAdjustment ? 'Restaurant-wide' : 'Manual',
-        item_name: row.item_name || 'Menu item',
-        old_value: isDiscountEvent ? (row.old_discount_value ?? row.old_price ?? null) : (row.old_price ?? null),
-        new_value: isDiscountEvent ? (row.new_discount_value ?? row.new_price ?? null) : (row.new_price ?? null),
-        action_label: row.change_type === 'discount' ? 'Discount' : row.change_type === 'promotion' ? 'Promotion' : row.change_type === 'status' ? 'Status' : 'Price',
-        summary: row.summary || 'Menu pricing update',
-        created_at: row.created_at || new Date().toISOString(),
-        badge: row.change_type === 'discount' ? 'info' : row.change_type === 'promotion' ? 'success' : row.change_type === 'status' ? 'neutral' : 'warning',
-        value_kind: isDiscountEvent && discountType === 'percentage' ? 'percent' : 'currency',
-      };
-    });
-
-    const merged = [...restaurantRows, ...menuRows]
-      .sort((a, b) => {
-        const timeDelta = new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
-        if (timeDelta !== 0) {
-          return timeDelta;
-        }
-
-        return (historyTypeRank[a.type] ?? 99) - (historyTypeRank[b.type] ?? 99);
-      });
-
-    setHistoryTotal(merged.length);
-    setHistoryRows(merged.slice(start, end + 1));
-    setHistoryLoading(false);
-  };
-
-  const getDiscountStatus = (item: MenuPricingItem): PromotionHistoryEntry['status'] => {
-    if (!item.discount_enabled) {
-      return 'Disabled';
-    }
-
-    if (isDiscountCurrentlyActive(item)) {
-      return 'Active';
-    }
-
-    if (item.discount_start_at && new Date(item.discount_start_at) > new Date()) {
-      return 'Scheduled';
-    }
-
-    return 'Expired';
-  };
-
-  const promotionHistory = useMemo<PromotionHistoryEntry[]>(() => {
-    return items
-      .filter((item) => {
-        const status = getDiscountStatus(item);
-        return status === 'Active' || status === 'Scheduled';
-      })
-      .map((item) => {
-        const discountValue = Number(item.discount_value) || 0;
-        const discountType = item.discount_type || 'percentage';
-
-        return {
-          id: item.id,
-          item_name: item.name,
-          discount_value: discountValue,
-          discount_type: discountType,
-          discount_label: getDiscountLabel(item),
-          status: getDiscountStatus(item),
-          start_at: item.discount_start_at,
-          end_at: item.discount_end_at,
-          created_at: item.created_at,
-        };
-      })
-      .sort((a, b) => {
-        const aTime = a.start_at ? new Date(a.start_at).getTime() : new Date(a.created_at || Date.now()).getTime();
-        const bTime = b.start_at ? new Date(b.start_at).getTime() : new Date(b.created_at || Date.now()).getTime();
-        return bTime - aTime;
-      });
-  }, [items, restaurantSettings.currency]);
-
-  const pricingSnapshot = useMemo(() => {
-    const activePromoItems = items.filter((item) => {
-      const status = getDiscountStatus(item);
-      return status === 'Active';
-    }).length;
-
-    const scheduledPromos = items.filter((item) => {
-      const status = getDiscountStatus(item);
-      return status === 'Scheduled';
-    }).length;
-
+function getPeriodRange(period: Period, customFrom?: string, customTo?: string) {
+  const to = new Date();
+  const from = new Date(to);
+  if (period === 'custom' && customFrom && customTo) {
+    const customEnd = new Date(`${customTo}T00:00:00`);
+    customEnd.setDate(customEnd.getDate() + 1);
     return {
-      activePromoItems,
-      scheduledPromos,
-      ruleEnabled: Boolean(restaurantSettings.price_adjustment_enabled),
+      from: new Date(`${customFrom}T00:00:00`),
+      to: customEnd,
     };
-  }, [items, restaurantSettings.price_adjustment_enabled]);
-
-  const promotionAuditHistory = useMemo<PromotionHistoryEntry[]>(() => {
-    return priceAuditHistory
-      .filter((entry) => entry.change_type === 'discount' || entry.change_type === 'promotion' || entry.change_type === 'status')
-      .map((entry) => {
-        const details = entry.details || {};
-        const enabled = details.new_discount_enabled === undefined
-          ? entry.new_discount_value !== null
-          : Boolean(details.new_discount_enabled);
-        const startAt = typeof details.start_at === 'string' ? details.start_at : null;
-        const endAt = typeof details.end_at === 'string' ? details.end_at : null;
-        const status: PromotionHistoryEntry['status'] = !enabled
-          ? 'Disabled'
-          : startAt && new Date(startAt) > new Date()
-            ? 'Scheduled'
-            : endAt && new Date(endAt) < new Date()
-              ? 'Expired'
-              : 'Active';
-        const value = entry.new_discount_value ?? entry.old_discount_value ?? 0;
-
-        return {
-          id: entry.id,
-          item_name: entry.item_name,
-          discount_value: Number(value) || 0,
-          discount_type: entry.discount_type || 'percentage',
-          discount_label: entry.discount_type === 'fixed'
-            ? `${restaurantSettings.currency || 'USD'}${Number.isInteger(Number(value)) ? Number(value).toString() : Number(value).toFixed(2)} off`
-            : `${Number(value) || 0}% off`,
-          status,
-          start_at: startAt,
-          end_at: endAt,
-          created_at: entry.created_at,
-        };
-      });
-  }, [priceAuditHistory, restaurantSettings.currency]);
-
-  const handleSort = (field: 'created_at' | 'item_name' | 'type' | 'old_value' | 'new_value') => {
-    if (sortField === field) {
-      setSortDirection((current) => (current === 'asc' ? 'desc' : 'asc'));
-      return;
-    }
-
-    setSortField(field);
-    setSortDirection(field === 'created_at' || field === 'item_name' ? 'desc' : 'asc');
-  };
-
-  const sortedHistoryRows = useMemo(() => {
-    const rows = [...historyRows];
-
-    rows.sort((a, b) => {
-      const direction = sortDirection === 'asc' ? 1 : -1;
-
-      switch (sortField) {
-        case 'type':
-          return direction * (a.action_label.localeCompare(b.action_label));
-        case 'item_name':
-          return direction * (a.item_name.localeCompare(b.item_name));
-        case 'old_value': {
-          const aValue = Number(a.old_value ?? 0);
-          const bValue = Number(b.old_value ?? 0);
-          return direction * (aValue - bValue);
-        }
-        case 'new_value': {
-          const aValue = Number(a.new_value ?? 0);
-          const bValue = Number(b.new_value ?? 0);
-          return direction * (aValue - bValue);
-        }
-        case 'created_at':
-        default:
-          return direction * (new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
-      }
-    });
-
-    return rows;
-  }, [historyRows, sortDirection, sortField]);
-
-  const visibleHistoryRows = useMemo(() => {
-    const query = tableSearch.trim().toLowerCase();
-
-    if (!query) {
-      return sortedHistoryRows;
-    }
-
-    return sortedHistoryRows.filter((row) => {
-      const haystack = [row.item_name, row.action_label, row.summary, row.type, row.source].join(' ').toLowerCase();
-      return haystack.includes(query);
-    });
-  }, [sortedHistoryRows, tableSearch]);
-
-  const renderSortIcon = (field: 'created_at' | 'item_name' | 'type' | 'old_value' | 'new_value') => {
-    if (sortField !== field) {
-      return <ArrowUpDown className="h-3.5 w-3.5 opacity-60" />;
-    }
-
-    return sortDirection === 'asc'
-      ? <ArrowUp className="h-3.5 w-3.5" />
-      : <ArrowDown className="h-3.5 w-3.5" />;
-  };
-
-  useEffect(() => {
-    if (!restaurantId) {
-      return;
-    }
-
-    let active = true;
-
-    const syncTheme = async () => {
-      const nextTheme = await loadRestaurantTheme(supabase, restaurantId);
-      if (!active) {
-        return;
-      }
-
-      setTheme(nextTheme);
-      applyRestaurantTheme(nextTheme);
-    };
-
-    syncTheme();
-
-    const unsubscribe = subscribeRestaurantTheme(supabase, restaurantId, (nextTheme) => {
-      if (!active) {
-        return;
-      }
-
-      setTheme(nextTheme);
-      applyRestaurantTheme(nextTheme);
-    });
-
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, [restaurantId]);
-
-  useEffect(() => {
-    loadPricing();
-  }, []);
-
-  useEffect(() => {
-    if (!restaurantId) {
-      return;
-    }
-
-    loadHistoryPage();
-  }, [restaurantId, historyPage, historyFilter]);
-
-  useEffect(() => {
-    if (!restaurantId) {
-      return;
-    }
-
-    const unsubscribe = subscribeRestaurantRealtime(supabase, {
-      restaurantId,
-      name: 'dashboard-pricing',
-      tables: [
-        'menu_items',
-        'menu_item_extras',
-        'categories',
-        'menu_item_pricing_history',
-        'restaurant_price_adjustment_history',
-      ],
-      onChange: async () => {
-      await loadPricing();
-      await loadHistoryPage();
-      },
-    });
-
-    return () => {
-      unsubscribe();
-    };
-  }, [restaurantId]);
-
-  const handleSave = async () => {
-    if (!restaurantId) {
-      setMessage('No restaurant was found for this account.');
-      return;
-    }
-
-    setSaving(true);
-    setMessage('');
-
-    const adjustmentValue = Number(markupValue);
-
-    if (markupEnabled && (!Number.isFinite(adjustmentValue) || adjustmentValue < 0)) {
-      setSaving(false);
-      setMessage('Enter a valid adjustment value.');
-      return;
-    }
-
-    const value = roundPrice(adjustmentValue || 0);
-    let changedItems: Array<{
-      id: string;
-      name: string;
-      oldPrice: number;
-      newPrice: number;
-    }> = [];
-
-    if (markupEnabled && value > 0) {
-      const { data: currentItems, error: itemsError } = await supabase
-        .from('menu_items')
-        .select('id, name, price')
-        .eq('restaurant_id', restaurantId);
-
-      if (itemsError) {
-        setSaving(false);
-        setMessage(`Could not load current menu prices: ${itemsError.message}`);
-        return;
-      }
-
-      changedItems = (currentItems || [])
-        .map((item) => {
-          const oldPrice = roundPrice(Number(item.price) || 0);
-          const newPrice = calculateAdjustedPrice(
-            oldPrice,
-            markupDirection,
-            markupMode,
-            value
-          );
-
-          return {
-            id: item.id,
-            name: item.name,
-            oldPrice,
-            newPrice,
-          };
-        })
-        .filter((item) => item.oldPrice !== item.newPrice);
-
-      const updateResults = await Promise.all(
-        changedItems.map((item) =>
-          supabase
-            .from('menu_items')
-            .update({ price: item.newPrice })
-            .eq('id', item.id)
-            .eq('restaurant_id', restaurantId)
-        )
-      );
-
-      const updateError = updateResults.find((result) => result.error)?.error;
-      if (updateError) {
-        setSaving(false);
-        setMessage(`Could not apply the price adjustment: ${updateError.message}`);
-        return;
-      }
-    }
-
-    const payload = {
-      currency: restaurantSettings.currency,
-      price_adjustment_mode: markupMode,
-      price_adjustment_direction: markupDirection,
-      price_adjustment_enabled: false,
-      price_adjustment_value: value,
-    };
-
-    const { error } = await supabase
-      .from('restaurants')
-      .update(payload)
-      .eq('id', restaurantId);
-
-    setSaving(false);
-
-    if (error) {
-      setMessage(`Could not save pricing settings: ${error.message}`);
-      return;
-    }
-
-    for (const item of changedItems) {
-      await logMenuItemPricingChange(supabase, {
-        restaurant_id: restaurantId,
-        menu_item_id: item.id,
-        item_name: item.name,
-        change_type: 'price',
-        direction: markupDirection,
-        old_price: item.oldPrice,
-        new_price: item.newPrice,
-        summary: `${item.name}: ${formatHistoryValue(item.oldPrice)} → ${formatHistoryValue(item.newPrice)}`,
-        details: {
-          source: 'one-time-price-adjustment',
-          adjustment_mode: markupMode,
-          adjustment_value: value,
-        },
-      });
-    }
-
-    if (markupEnabled && value > 0) {
-      const adjustmentDescription = `${markupDirection === 'increase' ? 'Increase' : 'Decrease'} prices by ${value}${markupMode === 'percentage' ? '%' : ` ${restaurantSettings.currency}`}`;
-      const { error: adjustmentHistoryError } = await supabase
-        .from('restaurant_price_adjustment_history')
-        .insert({
-          restaurant_id: restaurantId,
-          action: markupDirection,
-          adjustment_mode: markupMode,
-          adjustment_value: value,
-          currency: restaurantSettings.currency,
-          description: adjustmentDescription,
-          created_at: new Date().toISOString(),
-        });
-
-      if (adjustmentHistoryError) {
-        console.error('Could not save price adjustment history:', adjustmentHistoryError);
-      }
-    }
-
-    await loadHistoryPage();
-
-    setRestaurantSettings((current) => ({
-      ...current,
-      currency: restaurantSettings.currency,
-      price_adjustment_mode: markupMode,
-      price_adjustment_direction: markupDirection,
-      price_adjustment_enabled: false,
-      price_adjustment_value: Number(markupValue) || 0,
-    }));
-    setMarkupEnabled(false);
-
-    notifyRestaurantRealtimeSync(supabase, restaurantId, 'pricing');
-    setMessage(
-      markupEnabled
-        ? `Applied once to ${changedItems.length} menu item${changedItems.length === 1 ? '' : 's'}.`
-        : 'Price adjustment disabled.'
-    );
-  };
-
-  if (loading) {
-    return <DashboardLoader />;
   }
 
-  if (!planAllowed) {
+  if (period === '7d') {
+    from.setDate(from.getDate() - 7);
+  }
+
+  if (period === '30d') {
+    from.setDate(from.getDate() - 30);
+  }
+
+  if (period === '90d') {
+    from.setDate(from.getDate() - 90);
+  }
+
+  if (period === '12m') {
+    from.setFullYear(from.getFullYear() - 1);
+  }
+
+  return { from, to };
+}
+
+function normalizeName(value: string | null | undefined) {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+function getHistoryDirection(
+  record: ReportMenuPricingHistory,
+): 'increase' | 'decrease' | 'unchanged' {
+  if (record.direction === 'up' || record.direction === 'increase') {
+    return 'increase';
+  }
+
+  if (record.direction === 'down' || record.direction === 'decrease') {
+    return 'decrease';
+  }
+
+  const oldPrice = Number(record.old_price);
+  const newPrice = Number(record.new_price);
+
+  if (
+    Number.isFinite(oldPrice) &&
+    Number.isFinite(newPrice)
+  ) {
+    if (newPrice > oldPrice) return 'increase';
+    if (newPrice < oldPrice) return 'decrease';
+  }
+
+  return 'unchanged';
+}
+
+function getChangePercentage(
+  oldPrice: number | null | undefined,
+  newPrice: number | null | undefined,
+) {
+  const oldValue = Number(oldPrice);
+  const newValue = Number(newPrice);
+
+  if (
+    !Number.isFinite(oldValue) ||
+    !Number.isFinite(newValue) ||
+    oldValue === 0
+  ) {
+    return null;
+  }
+
+  return ((newValue - oldValue) / Math.abs(oldValue)) * 100;
+}
+
+function escapeCsv(value: unknown) {
+  const text = String(value ?? '');
+
+  if (
+    text.includes(',') ||
+    text.includes('"') ||
+    text.includes('\n')
+  ) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+
+  return text;
+}
+
+export default function PricingReportPage() {
+  const [period, setPeriod] = useState<Period>('30d');
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
+  const [data, setData] = useState<ReportsData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+
+  const loadReport = useCallback(
+    async (showRefreshing = false) => {
+      try {
+        if (showRefreshing) {
+          setRefreshing(true);
+        } else {
+          setLoading(true);
+        }
+
+        setError(null);
+
+        /*
+         * IMPORTANT:
+         * We deliberately load pricing history here and then apply the
+         * selected period locally below.
+         *
+         * getReportsData() currently date-filters orders, but pricing
+         * history is returned in full. Filtering it here guarantees that
+         * 7d / 30d / 90d / 12m really changes the report.
+         */
+        const result = await getReportsData();
+
+        setData(result);
+        setLastUpdated(new Date());
+      } catch (err) {
+        console.error('Pricing report loading failed:', err);
+
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Could not load pricing report.',
+        );
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadReport();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadReport]);
+
+  /*
+   * Realtime refresh.
+   *
+   * IMPORTANT:
+   * .on(...) MUST come before .subscribe().
+   */
+  useEffect(() => {
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    let cancelled = false;
+
+    async function setupRealtime() {
+      const restaurantId = await getCurrentRestaurantId();
+
+      if (!restaurantId || cancelled) {
+        return;
+      }
+
+      channel = supabase
+        .channel(`pricing-report-${restaurantId}`)
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'menu_item_pricing_history',
+            filter: `restaurant_id=eq.${restaurantId}`,
+          },
+          () => {
+            loadReport(true);
+          },
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'menu_items',
+            filter: `restaurant_id=eq.${restaurantId}`,
+          },
+          () => {
+            loadReport(true);
+          },
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'categories',
+            filter: `restaurant_id=eq.${restaurantId}`,
+          },
+          () => {
+            loadReport(true);
+          },
+        )
+        .subscribe();
+    }
+
+    setupRealtime();
+
+    return () => {
+      cancelled = true;
+
+      if (channel) {
+        supabase.removeChannel(channel);
+      }
+    };
+  }, [loadReport]);
+
+  const range = useMemo(
+    () => getPeriodRange(period, customFrom, customTo),
+    [period, customFrom, customTo],
+  );
+
+  /*
+   * THIS IS THE IMPORTANT FIX.
+   *
+   * Only pricing-history records whose created_at falls inside
+   * the selected period are included.
+   */
+  const periodPricingHistory = useMemo(() => {
+    if (!data) return [];
+
+    const fromTime = range.from.getTime();
+    const toTime = range.to.getTime();
+
+    return data.menuPricingHistory.filter((record) => {
+      const createdTime = new Date(record.created_at).getTime();
+
+      return (
+        Number.isFinite(createdTime) &&
+        createdTime >= fromTime &&
+        createdTime < toTime
+      );
+    });
+  }, [data, range]);
+
+  /*
+   * Current menu lookup.
+   */
+  const menuItemById = useMemo(() => {
+    const map = new Map<string, ReportMenuItem>();
+
+    for (const item of data?.menuItems || []) {
+      map.set(item.id, item);
+    }
+
+    return map;
+  }, [data?.menuItems]);
+
+  /*
+   * Current category lookup.
+   */
+  const categoryById = useMemo(() => {
+    const map = new Map<string, ReportCategory>();
+
+    for (const category of data?.categories || []) {
+      map.set(category.id, category);
+    }
+
+    return map;
+  }, [data?.categories]);
+
+  /*
+   * Exact fallback:
+   *
+   * If historical menu_item_id is missing, only match a current
+   * menu item when exactly ONE current menu item has that name.
+   *
+   * This prevents accidentally assigning history to the wrong item
+   * when two items have the same name.
+   */
+  const uniqueMenuItemByName = useMemo(() => {
+    const groups = new Map<string, ReportMenuItem[]>();
+
+    for (const item of data?.menuItems || []) {
+      const key = normalizeName(item.name);
+
+      if (!key) continue;
+
+      const current = groups.get(key) || [];
+      current.push(item);
+      groups.set(key, current);
+    }
+
+    const unique = new Map<string, ReportMenuItem>();
+
+    for (const [key, items] of groups) {
+      if (items.length === 1) {
+        unique.set(key, items[0]);
+      }
+    }
+
+    return unique;
+  }, [data?.menuItems]);
+
+  const resolveMenuItem = useCallback(
+    (record: ReportMenuPricingHistory) => {
+      if (record.menu_item_id) {
+        const byId = menuItemById.get(record.menu_item_id);
+
+        if (byId) {
+          return byId;
+        }
+      }
+
+      const byName = uniqueMenuItemByName.get(
+        normalizeName(record.item_name),
+      );
+
+      return byName || null;
+    },
+    [menuItemById, uniqueMenuItemByName],
+  );
+
+  /*
+   * Convert raw pricing-history records into clean report rows.
+   */
+  const pricingChanges = useMemo<PricingChange[]>(() => {
+    return periodPricingHistory.map((record, index) => {
+      const item = resolveMenuItem(record);
+
+      const categoryName = item?.category_id
+        ? categoryById.get(item.category_id)?.name || 'Uncategorized'
+        : 'Uncategorized';
+
+      const direction = getHistoryDirection(record);
+
+      const percentage = getChangePercentage(
+        record.old_price,
+        record.new_price,
+      );
+
+      return {
+        id: record.id || `${record.created_at}-${index}`,
+        itemName:
+          item?.name ||
+          record.item_name ||
+          'Unknown menu item',
+        categoryName,
+        oldPrice:
+          record.old_price == null
+            ? null
+            : Number(record.old_price),
+        newPrice:
+          record.new_price == null
+            ? null
+            : Number(record.new_price),
+        percentage,
+        direction,
+        createdAt: record.created_at,
+        summary:
+          record.summary ||
+          record.change_type ||
+          'Price updated',
+      };
+    });
+  }, [
+    periodPricingHistory,
+    resolveMenuItem,
+    categoryById,
+  ]);
+
+  /*
+   * KPI calculations.
+   */
+  const stats = useMemo(() => {
+    const increases = pricingChanges.filter(
+      (change) => change.direction === 'increase',
+    );
+
+    const decreases = pricingChanges.filter(
+      (change) => change.direction === 'decrease',
+    );
+
+    const percentageChanges = pricingChanges
+      .map((change) => change.percentage)
+      .filter(
+        (value): value is number =>
+          value !== null &&
+          Number.isFinite(value),
+      );
+
+    const uniqueItems = new Set(
+      pricingChanges.map((change) => {
+        const item = resolveMenuItem({
+          menu_item_id: null,
+          item_name: change.itemName,
+          created_at: change.createdAt,
+        });
+
+        return item?.id || normalizeName(change.itemName);
+      }),
+    );
+
+    const averageAdjustment =
+      percentageChanges.length > 0
+        ? percentageChanges.reduce(
+            (sum, value) => sum + value,
+            0,
+          ) / percentageChanges.length
+        : 0;
+
+    const currentPrices = (data?.menuItems || [])
+      .map((item) => Number(item.price))
+      .filter(
+        (price) =>
+          Number.isFinite(price) &&
+          price >= 0,
+      );
+
+    const averageCurrentPrice =
+      currentPrices.length > 0
+        ? currentPrices.reduce(
+            (sum, price) => sum + price,
+            0,
+          ) / currentPrices.length
+        : 0;
+
+    return {
+      totalChanges: pricingChanges.length,
+      increases: increases.length,
+      decreases: decreases.length,
+      repricedItems: uniqueItems.size,
+      averageAdjustment,
+      averageCurrentPrice,
+    };
+  }, [
+    pricingChanges,
+    data?.menuItems,
+    resolveMenuItem,
+  ]);
+
+  /*
+   * Current category pricing.
+   *
+   * This intentionally uses CURRENT menu prices, not historical prices.
+   */
+  const categoryPricing = useMemo<CategoryPricing[]>(() => {
+    if (!data) return [];
+
+    const historyByCategory = new Map<
+      string,
+      {
+        changes: number;
+        increases: number;
+        decreases: number;
+      }
+    >();
+
+    for (const change of pricingChanges) {
+      const item = resolveMenuItem({
+        menu_item_id: null,
+        item_name: change.itemName,
+        created_at: change.createdAt,
+      });
+
+      const categoryId =
+        item?.category_id || 'uncategorized';
+
+      const current = historyByCategory.get(
+        categoryId,
+      ) || {
+        changes: 0,
+        increases: 0,
+        decreases: 0,
+      };
+
+      current.changes += 1;
+
+      if (change.direction === 'increase') {
+        current.increases += 1;
+      }
+
+      if (change.direction === 'decrease') {
+        current.decreases += 1;
+      }
+
+      historyByCategory.set(
+        categoryId,
+        current,
+      );
+    }
+
+    const categories: CategoryPricing[] = [];
+
+    for (const category of data.categories) {
+      const items = data.menuItems.filter(
+        (item) =>
+          item.category_id === category.id,
+      );
+
+      const prices = items
+        .map((item) => Number(item.price))
+        .filter(
+          (price) =>
+            Number.isFinite(price) &&
+            price >= 0,
+        );
+
+      const history =
+        historyByCategory.get(category.id) || {
+          changes: 0,
+          increases: 0,
+          decreases: 0,
+        };
+
+      categories.push({
+        id: category.id,
+        name: category.name,
+        itemCount: items.length,
+        averagePrice:
+          prices.length > 0
+            ? prices.reduce(
+                (sum, price) => sum + price,
+                0,
+              ) / prices.length
+            : 0,
+        changes: history.changes,
+        increases: history.increases,
+        decreases: history.decreases,
+      });
+    }
+
+    const uncategorizedItems =
+      data.menuItems.filter(
+        (item) => !item.category_id,
+      );
+
+    if (uncategorizedItems.length > 0) {
+      const prices = uncategorizedItems
+        .map((item) => Number(item.price))
+        .filter(
+          (price) =>
+            Number.isFinite(price) &&
+            price >= 0,
+        );
+
+      const history =
+        historyByCategory.get('uncategorized') || {
+          changes: 0,
+          increases: 0,
+          decreases: 0,
+        };
+
+      categories.push({
+        id: 'uncategorized',
+        name: 'Uncategorized',
+        itemCount: uncategorizedItems.length,
+        averagePrice:
+          prices.length > 0
+            ? prices.reduce(
+                (sum, price) => sum + price,
+                0,
+              ) / prices.length
+            : 0,
+        changes: history.changes,
+        increases: history.increases,
+        decreases: history.decreases,
+      });
+    }
+
+    return categories;
+  }, [
+    data,
+    pricingChanges,
+    resolveMenuItem,
+  ]);
+
+  const largestIncrease = useMemo(() => {
+    return pricingChanges
+      .filter(
+        (change) =>
+          change.direction === 'increase' &&
+          change.percentage !== null,
+      )
+      .sort(
+        (a, b) =>
+          (b.percentage || 0) -
+          (a.percentage || 0),
+      )[0] || null;
+  }, [pricingChanges]);
+
+  const largestDecrease = useMemo(() => {
+    return pricingChanges
+      .filter(
+        (change) =>
+          change.direction === 'decrease' &&
+          change.percentage !== null,
+      )
+      .sort(
+        (a, b) =>
+          (a.percentage || 0) -
+          (b.percentage || 0),
+      )[0] || null;
+  }, [pricingChanges]);
+
+  const mostChangedCategory = useMemo(() => {
     return (
-      <PlanRequired
-        featureName="Pricing & Promotions"
-        requiredPlan="Enterprise"
-      />
+      [...categoryPricing]
+        .filter((category) => category.changes > 0)
+        .sort(
+          (a, b) =>
+            b.changes - a.changes,
+        )[0] || null
+    );
+  }, [categoryPricing]);
+
+  const recommendation = useMemo(() => {
+    if (stats.totalChanges === 0) {
+      return 'No pricing changes were recorded during the selected period. Your current menu pricing remained stable.';
+    }
+
+    if (
+      stats.increases >
+      stats.decreases * 2
+    ) {
+      return 'Most pricing activity was upward. Review high-volume items before making additional increases to protect customer value perception.';
+    }
+
+    if (
+      stats.decreases >
+      stats.increases * 2
+    ) {
+      return 'Most pricing activity was downward. Review margins on discounted or reduced-price items to make sure profitability remains healthy.';
+    }
+
+    if (
+      stats.averageAdjustment > 5
+    ) {
+      return 'Pricing activity was relatively aggressive during this period. Consider monitoring sales volume and item performance after these changes.';
+    }
+
+    if (
+      stats.averageAdjustment < -5
+    ) {
+      return 'Average pricing moved downward noticeably. Review whether the reductions are producing enough additional demand to offset the lower prices.';
+    }
+
+    return 'Pricing activity appears relatively balanced. Continue monitoring item-level performance when adjusting prices.';
+  }, [
+    stats,
+  ]);
+
+  /* Exporting is centralized in the Export Center. */
+  const exportCsv = useCallback(() => {
+    if (pricingChanges.length === 0) {
+      return;
+    }
+
+    const rows = [
+      [
+        'Date',
+        'Item',
+        'Category',
+        'Old Price',
+        'New Price',
+        'Change %',
+        'Direction',
+        'Summary',
+      ],
+      ...pricingChanges.map((change) => [
+        new Date(change.createdAt).toISOString(),
+        change.itemName,
+        change.categoryName,
+        change.oldPrice ?? '',
+        change.newPrice ?? '',
+        change.percentage == null
+          ? ''
+          : change.percentage.toFixed(2),
+        change.direction,
+        change.summary,
+      ]),
+    ];
+
+    const csv = rows
+      .map((row) =>
+        row
+          .map(escapeCsv)
+          .join(','),
+      )
+      .join('\n');
+
+    const blob = new Blob(
+      [csv],
+      {
+        type: 'text/csv;charset=utf-8;',
+      },
+    );
+
+    const url =
+      URL.createObjectURL(blob);
+
+    const anchor =
+      document.createElement('a');
+
+    anchor.href = url;
+    anchor.download = `partner-pricing-report-${period}.csv`;
+
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+
+    URL.revokeObjectURL(url);
+  }, [
+    pricingChanges,
+    period,
+  ]);
+
+  const currency =
+    data?.restaurant.currency || '$';
+
+  if (loading) {
+    return (
+      <div
+        className="flex min-h-[60vh] items-center justify-center px-6"
+        style={{
+          color: 'var(--portal-text)',
+        }}
+      >
+        <div className="text-center">
+          <Loader2
+            className="mx-auto mb-4 animate-spin"
+            size={28}
+            style={{
+              color: 'var(--portal-accent)',
+            }}
+          />
+
+          <div className="text-xs font-black uppercase tracking-[0.2em]">
+            Loading pricing report
+          </div>
+
+          <div
+            className="mt-2 text-xs"
+            style={{
+              color:
+                'var(--portal-muted)',
+            }}
+          >
+            Reading your real menu pricing history...
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div
+        className="flex min-h-[60vh] items-center justify-center px-6"
+        style={{
+          color: 'var(--portal-text)',
+        }}
+      >
+        <div
+          className="w-full max-w-lg rounded-3xl border p-8 text-center"
+          style={{
+            borderColor:
+              'var(--portal-border)',
+            background:
+              'var(--portal-surface)',
+          }}
+        >
+          <div
+            className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl"
+            style={{
+              background:
+                'rgba(239,68,68,0.12)',
+              color: '#ef4444',
+            }}
+          >
+            <Zap size={22} />
+          </div>
+
+          <h2 className="text-lg font-black">
+            Could not load pricing report
+          </h2>
+
+          <p
+            className="mt-2 text-sm"
+            style={{
+              color:
+                'var(--portal-muted)',
+            }}
+          >
+            {error}
+          </p>
+
+          <button
+            type="button"
+            onClick={() => loadReport()}
+            className="mt-6 inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-black uppercase tracking-[0.12em]"
+            style={{
+              background:
+                'var(--portal-accent)',
+              color: '#fff',
+            }}
+          >
+            <RefreshCw size={14} />
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div
+        className="flex min-h-[60vh] items-center justify-center px-6 text-center"
+        style={{
+          color: 'var(--portal-muted)',
+        }}
+      >
+        No restaurant data available.
+      </div>
     );
   }
 
   return (
-    <div className="min-h-screen" style={{ background: theme.portal_background, color: theme.portal_text }}>
-      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-        <header className="mb-7 rounded-[28px] border p-6 shadow-sm" style={{ background: theme.portal_surface, borderColor: theme.portal_border }}>
-          <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-            <div>
-              <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em]" style={{ color: theme.portal_accent }}>
-                <span className="h-2.5 w-2.5 rounded-full" style={{ background: theme.portal_accent }} />
-                Workspace
-              </div>
-
-              <h1 className="text-3xl font-black tracking-tight sm:text-4xl">Pricing & Promotions</h1>
-              <p className="mt-2 text-sm" style={{ color: `${theme.portal_text}90` }}>
-                Manage pricing rules, active promotions, and pricing changes in one place.
-              </p>
+    <div
+      className="min-h-full px-4 pb-8 sm:px-6 sm:pb-10 lg:px-8 lg:pb-12"
+      style={{
+        color: 'var(--portal-text)',
+      }}
+    >
+      <div className="mx-auto max-w-[1500px]">
+        {/* HEADER */}
+        <div className="mb-6 flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
+          <div>
+            <div
+              className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.22em]"
+              style={{
+                color:
+                  'var(--portal-accent)',
+              }}
+            >
+              <Tag size={13} />
+              Reports / Pricing
             </div>
 
-            <div className="flex items-center gap-3">
-              <div className="rounded-2xl border px-4 py-3 text-right" style={{ borderColor: theme.portal_border, background: `${theme.portal_accent}10` }}>
-                <div className="text-[9px] font-black uppercase tracking-[0.18em]" style={{ color: `${theme.portal_text}70` }}>Currency</div>
-                <div className="mt-1 text-lg font-black">{restaurantSettings.currency}</div>
-              </div>
-            </div>
-          </div>
-        </header>
+            <h1 className="text-2xl font-black tracking-tight sm:text-3xl">
+              Pricing Performance
+            </h1>
 
-        <div className="space-y-6">
-          <div className="space-y-6">
-            <div className="rounded-[28px] border p-6 shadow-sm" style={{ background: theme.portal_surface, borderColor: theme.portal_border }}>
-              <div className="mb-5 flex items-center gap-3">
-                <div className="flex h-12 w-12 items-center justify-center rounded-2xl" style={{ background: theme.portal_accent_soft, color: theme.portal_accent }}>
-                  <CircleDollarSign className="h-5 w-5" />
-                </div>
-                <div>
-                  <p className="text-[9px] font-black uppercase tracking-[0.18em]" style={{ color: `${theme.portal_text}70` }}>Pricing rules</p>
-                  <h2 className="text-xl font-black">Current price adjustment</h2>
-                </div>
-              </div>
-
-              <div className="space-y-4">
-                <button type="button" onClick={() => setMarkupEnabled((enabled) => !enabled)} className="flex w-full items-center justify-between rounded-2xl border p-4 text-left transition" style={{ borderColor: markupEnabled ? theme.portal_accent : theme.portal_border, background: markupEnabled ? theme.portal_accent_soft : theme.portal_background }}>
-                  <span>
-                    <span className="block text-sm font-black">Apply once to all menu prices</span>
-                    <span className="mt-1 block text-xs" style={{ color: `${theme.portal_text}70` }}>Each save uses the current saved price and then turns itself off.</span>
-                  </span>
-                  <span className={`h-6 w-11 rounded-full p-1 transition ${markupEnabled ? 'bg-[#536DFE]' : 'bg-[#E8E7E4]'}`}>
-                    <span className={`block h-4 w-4 rounded-full bg-white shadow-sm transition ${markupEnabled ? 'translate-x-5' : ''}`} />
-                  </span>
-                </button>
-
-                <div>
-                  <label className="mb-2 block text-[9px] font-black uppercase tracking-[0.16em]" style={{ color: `${theme.portal_text}70` }}>Increase or decrease</label>
-                  <div className="grid grid-cols-2 gap-2 rounded-2xl p-1" style={{ background: theme.portal_background }}>
-                    {(['increase', 'decrease'] as const).map((direction) => (
-                      <button key={direction} type="button" onClick={() => setMarkupDirection(direction)} className={`rounded-xl px-3 py-2 text-xs font-black uppercase tracking-[0.12em] transition ${markupDirection === direction ? 'bg-[#202534] text-white' : 'text-[#756F66]'}`}>
-                        {direction}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="mb-2 block text-[9px] font-black uppercase tracking-[0.16em]" style={{ color: `${theme.portal_text}70` }}>Adjustment type</label>
-                  <div className="grid grid-cols-2 gap-2 rounded-2xl bg-[#F7F5F1] p-1">
-                    <button type="button" onClick={() => setMarkupMode('percentage')} className={`rounded-xl px-3 py-2 text-xs font-black uppercase tracking-[0.12em] transition ${markupMode === 'percentage' ? 'bg-[#202534] text-white' : 'text-[#756F66]'}`}>
-                      %
-                    </button>
-                    <button type="button" onClick={() => setMarkupMode('fixed')} className={`rounded-xl px-3 py-2 text-xs font-black uppercase tracking-[0.12em] transition ${markupMode === 'fixed' ? 'bg-[#202534] text-white' : 'text-[#756F66]'}`}>
-                      Fixed
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="mb-2 block text-[9px] font-black uppercase tracking-[0.16em]" style={{ color: `${theme.portal_text}70` }}>Value</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={markupValue}
-                    onChange={(e) => setMarkupValue(e.target.value)} className="w-full rounded-2xl border border-[#E7E4DE] bg-[#F7F5F1] px-4 py-3 text-sm text-[#202534] outline-none transition focus:border-[#536DFE] focus:ring-4 focus:ring-[#536DFE]/10" />
-                </div>
-
-                <div className="rounded-2xl border p-4 text-sm" style={{ background: theme.portal_background, borderColor: theme.portal_border }}>
-                  {pricingText}
-                </div>
-
-                {message && (
-                  <div className={`rounded-2xl border px-4 py-3 text-sm font-semibold ${message.toLowerCase().includes('success') ? 'border-[#EFE3CF] bg-[#EEF0FF] text-[#756F66]' : 'border-[#E7E4DE] bg-[#F7F5F1] text-[#A85C4A]'}`}>
-                    {message}
-                  </div>
-                )}
-
-                <button type="button" onClick={handleSave} disabled={saving} className="w-full rounded-2xl bg-[#202534] px-5 py-3.5 text-xs font-black uppercase tracking-[0.14em] text-white transition hover:bg-[#536DFE] disabled:opacity-60">
-                  {saving ? 'Saving...' : 'Save pricing rule'}
-                </button>
-              </div>
-            </div>
-
-            <div className="rounded-[28px] border p-6 shadow-sm" style={{ background: theme.portal_surface, borderColor: theme.portal_border }}>
-              <div className="mb-5 flex items-center gap-3">
-                <div className="flex h-12 w-12 items-center justify-center rounded-2xl" style={{ background: theme.portal_accent_soft, color: theme.portal_accent }}>
-                  <Tag className="h-5 w-5" />
-                </div>
-                <div>
-                  <p className="text-[9px] font-black uppercase tracking-[0.18em]" style={{ color: `${theme.portal_text}70` }}>Active rules</p>
-                  <h2 className="text-xl font-black">Active and scheduled discounts</h2>
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                {promotionHistory.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed p-5 text-sm" style={{ borderColor: theme.portal_border, color: `${theme.portal_text}75` }}>
-                    No active or scheduled discounts found.
-                  </div>
-                ) : (
-                  promotionHistory.map((item) => (
-                    <div key={item.id} className="rounded-2xl border p-4" style={{ background: theme.portal_background, borderColor: theme.portal_border }}>
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <div className="text-base font-black">{item.item_name}</div>
-                          <div className="mt-1 text-xs" style={{ color: `${theme.portal_text}70` }}>{item.discount_label}</div>
-                        </div>
-                        <span className={`rounded-full px-2.5 py-1 text-[10px] font-black uppercase tracking-[0.14em] ${item.status === 'Active' ? 'bg-[#E8F5ED] text-[#3E8E68]' : item.status === 'Scheduled' ? 'bg-[#EEF0FF] text-[#536DFE]' : 'bg-[#F7F5F1] text-[#756F66]'}`}>
-                          {item.status}
-                        </span>
-                      </div>
-
-                      <div className="mt-3 flex flex-wrap gap-2 text-[11px]" style={{ color: `${theme.portal_text}75` }}>
-                        {item.start_at && <span className="rounded-full border px-2.5 py-1" style={{ borderColor: theme.portal_border }}>Starts {new Date(item.start_at).toLocaleString()}</span>}
-                        {item.end_at && <span className="rounded-full border px-2.5 py-1" style={{ borderColor: theme.portal_border }}>Ends {new Date(item.end_at).toLocaleString()}</span>}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
+            <p
+              className="mt-2 max-w-2xl text-sm"
+              style={{
+                color:
+                  'var(--portal-muted)',
+              }}
+            >
+              Analyze real menu price changes, pricing
+              activity, and current category pricing.
+            </p>
           </div>
 
-          <div className="space-y-6">
-            <div className="rounded-[28px] border p-6 shadow-sm" style={{ background: theme.portal_surface, borderColor: theme.portal_border }}>
-              <div className="mb-4 flex items-center justify-between">
-                <div>
-                  <p className="text-[9px] font-black uppercase tracking-[0.18em]" style={{ color: `${theme.portal_text}70` }}>Overview</p>
-                  <h2 className="mt-1 text-xl font-black">Pricing snapshot</h2>
-                </div>
-                <div className="flex h-11 w-11 items-center justify-center rounded-2xl" style={{ background: theme.portal_accent_soft, color: theme.portal_accent }}>
-                  <Sparkles className="h-5 w-5" />
-                </div>
-              </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              className="flex rounded-xl border p-1"
+              style={{
+                borderColor:
+                  'var(--portal-border)',
+                background:
+                  'var(--portal-surface)',
+              }}
+            >
+              {PERIODS.map((item) => {
+                const active =
+                  period === item.key;
 
-              <div className="space-y-3">
-                <div className="rounded-2xl p-4" style={{ background: theme.portal_background }}>
-                  <div className="flex items-center justify-between text-sm">
-                    <span style={{ color: `${theme.portal_text}70` }}>Active promo items</span>
-                    <span className="font-black">{pricingSnapshot.activePromoItems}</span>
-                  </div>
-                </div>
-
-                <div className="rounded-2xl p-4" style={{ background: theme.portal_background }}>
-                  <div className="flex items-center justify-between text-sm">
-                    <span style={{ color: `${theme.portal_text}70` }}>Scheduled promos</span>
-                    <span className="font-black">{pricingSnapshot.scheduledPromos}</span>
-                  </div>
-                </div>
-
-                <div className="rounded-2xl p-4" style={{ background: theme.portal_background }}>
-                  <div className="flex items-center justify-between text-sm">
-                    <span style={{ color: `${theme.portal_text}70` }}>Rule enabled</span>
-                    <span className="font-black">{pricingSnapshot.ruleEnabled ? 'Yes' : 'No'}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-[28px] border p-6 shadow-sm" style={{ background: theme.portal_surface, borderColor: theme.portal_border }}>
-              <div className="mb-5 flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-2xl" style={{ background: theme.portal_accent_soft, color: theme.portal_accent }}>
-                    <Percent className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <p className="text-[9px] font-black uppercase tracking-[0.18em]" style={{ color: `${theme.portal_text}70` }}>History</p>
-                    <h2 className="text-lg font-black">Pricing history</h2>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {(['all', 'price', 'price-adjustment', 'discount', 'promotion', 'status'] as HistoryFilter[]).map((filter) => (
-                    <button
-                      key={filter}
-                      type="button"
-                      onClick={() => {
-                        setHistoryFilter(filter);
-                        setHistoryPage(1);
-                      }}
-                      className={`rounded-full border px-3 py-1.5 text-[10px] font-black uppercase tracking-[0.12em] transition ${historyFilter === filter ? 'text-white' : ''}`}
-                      style={{
-                        borderColor: historyFilter === filter ? theme.portal_accent : theme.portal_border,
-                        background: historyFilter === filter ? theme.portal_accent : 'transparent',
-                        color: historyFilter === filter ? '#fff' : theme.portal_text,
-                      }}
-                    >
-                      {filter === 'all' ? 'All' : filter === 'price-adjustment' ? 'Price Adjustment' : filter.charAt(0).toUpperCase() + filter.slice(1)}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-[11px] font-black uppercase tracking-[0.12em]" style={{ background: theme.portal_background, borderColor: theme.portal_border, color: `${theme.portal_text}70` }}>
-                <span>{historyTotal} records</span>
-                <span>Newest first</span>
-              </div>
-
-              <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2" style={{ color: `${theme.portal_text}60` }} />
-                  <input
-                    type="search"
-                    value={tableSearch}
-                    onChange={(event) => setTableSearch(event.target.value)}
-                    placeholder="Search item, type, summary..."
-                    className="w-full rounded-2xl border bg-transparent py-2.5 pl-9 pr-3 text-sm outline-none transition focus:border-[#536DFE] focus:ring-4 focus:ring-[#536DFE]/10"
-                    style={{ borderColor: theme.portal_border, color: theme.portal_text }}
-                  />
-                </div>
-
-                <div className="flex items-center gap-2 rounded-2xl border px-3 py-2" style={{ borderColor: theme.portal_border, background: theme.portal_background }}>
-                  <Filter className="h-4 w-4" style={{ color: `${theme.portal_text}70` }} />
-                  <select
-                    value={historyFilter}
-                    onChange={(event) => {
-                      setHistoryFilter(event.target.value as HistoryFilter);
-                      setHistoryPage(1);
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() =>
+                      setPeriod(item.key)
+                    }
+                    className="rounded-lg px-3 py-2 text-[10px] font-black uppercase tracking-[0.12em] transition"
+                    style={{
+                      background: active
+                        ? 'var(--portal-accent)'
+                        : 'transparent',
+                      color: active
+                        ? '#fff'
+                        : 'var(--portal-muted)',
                     }}
-                    className="bg-transparent text-xs font-black uppercase tracking-[0.12em] outline-none"
-                    style={{ color: theme.portal_text }}
                   >
-                    <option value="all">All</option>
-                    <option value="price">Price</option>
-                    <option value="price-adjustment">Price Adjustment</option>
-                    <option value="discount">Discount</option>
-                    <option value="promotion">Promotion</option>
-                    <option value="status">Status</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="overflow-hidden rounded-[22px] border" style={{ background: theme.portal_background, borderColor: theme.portal_border }}>
-                <div className="overflow-x-auto">
-                  <table className="min-w-full text-left text-sm">
-                    <thead style={{ background: `${theme.portal_surface}` }}>
-                      <tr className="border-b" style={{ borderColor: theme.portal_border }}>
-                        <th className="cursor-pointer px-4 py-3 font-black uppercase tracking-[0.12em] text-[10px]" style={{ color: `${theme.portal_text}70` }} onClick={() => handleSort('type')}>
-                          <span className="inline-flex items-center gap-1.5">Type {renderSortIcon('type')}</span>
-                        </th>
-                        <th className="cursor-pointer px-4 py-3 font-black uppercase tracking-[0.12em] text-[10px]" style={{ color: `${theme.portal_text}70` }} onClick={() => handleSort('item_name')}>
-                          <span className="inline-flex items-center gap-1.5">Item {renderSortIcon('item_name')}</span>
-                        </th>
-                        <th className="cursor-pointer px-4 py-3 font-black uppercase tracking-[0.12em] text-[10px]" style={{ color: `${theme.portal_text}70` }} onClick={() => handleSort('old_value')}>
-                          <span className="inline-flex items-center gap-1.5">Old {renderSortIcon('old_value')}</span>
-                        </th>
-                        <th className="cursor-pointer px-4 py-3 font-black uppercase tracking-[0.12em] text-[10px]" style={{ color: `${theme.portal_text}70` }} onClick={() => handleSort('new_value')}>
-                          <span className="inline-flex items-center gap-1.5">New {renderSortIcon('new_value')}</span>
-                        </th>
-                        <th className="cursor-pointer px-4 py-3 font-black uppercase tracking-[0.12em] text-[10px]" style={{ color: `${theme.portal_text}70` }} onClick={() => handleSort('created_at')}>
-                          <span className="inline-flex items-center gap-1.5">Date {renderSortIcon('created_at')}</span>
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {historyLoading ? (
-                        <tr>
-                          <td colSpan={5} className="px-4 py-8 text-center text-sm" style={{ color: `${theme.portal_text}70` }}>Loading history…</td>
-                        </tr>
-                      ) : visibleHistoryRows.length === 0 ? (
-                        <tr>
-                          <td colSpan={5} className="px-4 py-8 text-center text-sm" style={{ color: `${theme.portal_text}70` }}>No pricing history for this filter.</td>
-                        </tr>
-                      ) : (
-                        visibleHistoryRows.map((entry) => (
-                          <tr key={entry.id} className="border-t align-top" style={{ borderColor: theme.portal_border }}>
-                            <td className="px-4 py-3">
-                              <span className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-black uppercase tracking-[0.14em] ${entry.badge === 'success' ? 'bg-[#E8F5ED] text-[#3E8E68]' : entry.badge === 'warning' ? 'bg-[#FFF3E6] text-[#C67739]' : entry.badge === 'info' ? 'bg-[#EEF0FF] text-[#536DFE]' : 'bg-[#F7F5F1] text-[#756F66]'}`}>
-                                {entry.action_label}
-                              </span>
-                            </td>
-                            <td className="px-4 py-3">
-                              <div className="font-semibold">{entry.item_name}</div>
-                              <div className="mt-1 text-[11px]" style={{ color: `${theme.portal_text}65` }}>{entry.sourceNote}</div>
-                            </td>
-                            <td className="px-4 py-3 text-sm" style={{ color: `${theme.portal_text}80` }}>{formatHistoryValue(entry.old_value, '—', entry.value_kind ?? 'currency')}</td>
-                            <td className="px-4 py-3 text-sm font-semibold" style={{ color: theme.portal_text }}>{formatHistoryValue(entry.new_value, '—', entry.value_kind ?? 'currency')}</td>
-                            <td className="px-4 py-3 text-xs" style={{ color: `${theme.portal_text}70` }}>{new Date(entry.created_at).toLocaleString()}</td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="text-[11px]" style={{ color: `${theme.portal_text}70` }}>
-                  Showing {historyRows.length} of {historyTotal}
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setHistoryPage((page) => Math.max(1, page - 1))}
-                    disabled={historyPage <= 1 || historyLoading}
-                    className="rounded-full border px-3 py-1.5 text-[10px] font-black uppercase tracking-[0.12em] disabled:opacity-40"
-                    style={{ borderColor: theme.portal_border, color: theme.portal_text }}
-                  >
-                    Previous
+                    {item.label}
                   </button>
-
-                  <div className="flex items-center gap-1">
-                    {Array.from({ length: Math.min(5, historyPageCount) }, (_, index) => {
-                      const pageNumber = index + 1;
-                      const isCurrent = pageNumber === historyPage;
-                      return (
-                        <button
-                          key={pageNumber}
-                          type="button"
-                          onClick={() => setHistoryPage(pageNumber)}
-                          className="h-8 w-8 rounded-full text-[11px] font-black"
-                          style={{
-                            background: isCurrent ? theme.portal_accent : 'transparent',
-                            color: isCurrent ? '#fff' : theme.portal_text,
-                            border: `1px solid ${theme.portal_border}`,
-                          }}
-                        >
-                          {pageNumber}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setHistoryPage((page) => Math.min(historyPageCount, page + 1))}
-                    disabled={historyPage >= historyPageCount || historyLoading}
-                    className="rounded-full border px-3 py-1.5 text-[10px] font-black uppercase tracking-[0.12em] disabled:opacity-40"
-                    style={{ borderColor: theme.portal_border, color: theme.portal_text }}
-                  >
-                    Next
-                  </button>
-                </div>
-              </div>
+                );
+              })}
             </div>
+            <ReportDateRangePicker
+              period={period}
+              onPeriodChange={(value) => setPeriod(value as Period)}
+              from={customFrom}
+              to={customTo}
+              onFromChange={setCustomFrom}
+              onToChange={setCustomTo}
+            />
+
+            <button
+              type="button"
+              onClick={() =>
+                loadReport(true)
+              }
+              disabled={refreshing}
+              className="inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-[10px] font-black uppercase tracking-[0.12em] disabled:opacity-50"
+              style={{
+                borderColor:
+                  'var(--portal-border)',
+                background:
+                  'var(--portal-surface)',
+                color:
+                  'var(--portal-text)',
+              }}
+            >
+              <RefreshCw
+                size={14}
+                className={
+                  refreshing
+                    ? 'animate-spin'
+                    : ''
+                }
+              />
+              Refresh
+            </button>
 
           </div>
         </div>
-      </div>
-      {/* FOOTER */}
 
-        <footer className="px-4 pb-8 pt-2 sm:px-6 lg:px-8">
+        {/* PERIOD INFO */}
+        <div
+          className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3"
+          style={{
+            borderColor:
+              'var(--portal-border)',
+            background:
+              'var(--portal-surface)',
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <Clock3
+              size={15}
+              style={{
+                color:
+                  'var(--portal-accent)',
+              }}
+            />
+
+            <span className="text-xs font-bold">
+              Showing pricing changes from{' '}
+              <span className="font-black">
+                {range.from.toLocaleDateString()}
+              </span>{' '}
+              to{' '}
+              <span className="font-black">
+                {range.to.toLocaleDateString()}
+              </span>
+            </span>
+          </div>
+
           <div
-            className="mx-auto flex max-w-[1400px] items-center justify-between border-t pt-5"
-            style={{ borderColor: 'var(--portal-border)' }}
+            className="text-[10px] font-bold uppercase tracking-[0.12em]"
+            style={{
+              color:
+                'var(--portal-muted)',
+            }}
           >
-            <div className="py-10 text-center">
+            {pricingChanges.length}{' '}
+            recorded change
+            {pricingChanges.length === 1
+              ? ''
+              : 's'} in period
+          </div>
+        </div>
 
-              <div className="flex items-center justify-center gap-2">
+        {/* KPI GRID */}
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+          <KpiCard
+            icon={
+              <BarChart3 size={18} />
+            }
+            label="Price Changes"
+            value={stats.totalChanges}
+            description={`Recorded in ${PERIODS.find((p) => p.key === period)?.label}`}
+          />
 
-                <div className="w-5 h-5 overflow-hidden rounded-md">
-                  <img
-                    src="/partnerlogo-icon.png"
-                    alt="Partner"
-                    className="h-full w-full object-cover"
-                  />
-                </div>
+          <KpiCard
+            icon={
+              <ArrowUpRight size={18} />
+            }
+            label="Increases"
+            value={stats.increases}
+            description="Prices moved upward"
+            accent="up"
+          />
 
-                <span className="text-[9px] font-black tracking-[0.16em] text-[#756F66]">
-                  Partner
-                </span>
+          <KpiCard
+            icon={
+              <ArrowDownRight size={18} />
+            }
+            label="Decreases"
+            value={stats.decreases}
+            description="Prices moved downward"
+            accent="down"
+          />
 
+          <KpiCard
+            icon={
+              <Tag size={18} />
+            }
+            label="Repriced Items"
+            value={stats.repricedItems}
+            description="Unique menu items changed"
+          />
+
+          <KpiCard
+            icon={
+              <DollarSign size={18} />
+            }
+            label="Avg Current Price"
+            value={formatMoney(
+              stats.averageCurrentPrice,
+              currency,
+            )}
+            description="Across current menu"
+          />
+        </div>
+
+        {/* SECONDARY KPI */}
+        <div className="mt-4 grid gap-4 lg:grid-cols-3">
+          <MetricPanel
+            title="Average adjustment"
+            value={`${stats.averageAdjustment >= 0 ? '+' : ''}${stats.averageAdjustment.toFixed(1)}%`}
+            description="Average percentage movement across recorded changes"
+            icon={
+              stats.averageAdjustment > 0 ? (
+                <TrendingUp size={18} />
+              ) : stats.averageAdjustment < 0 ? (
+                <TrendingDown size={18} />
+              ) : (
+                <Minus size={18} />
+              )
+            }
+          />
+
+          <MetricPanel
+            title="Largest increase"
+            value={
+              largestIncrease
+                ? `${largestIncrease.percentage! >= 0 ? '+' : ''}${largestIncrease.percentage!.toFixed(1)}%`
+                : '—'
+            }
+            description={
+              largestIncrease
+                ? `${largestIncrease.itemName} · ${formatMoney(largestIncrease.oldPrice, currency)} → ${formatMoney(largestIncrease.newPrice, currency)}`
+                : 'No increases in this period'
+            }
+            icon={
+              <ArrowUpRight size={18} />
+            }
+          />
+
+          <MetricPanel
+            title="Largest decrease"
+            value={
+              largestDecrease
+                ? `${largestDecrease.percentage!.toFixed(1)}%`
+                : '—'
+            }
+            description={
+              largestDecrease
+                ? `${largestDecrease.itemName} · ${formatMoney(largestDecrease.oldPrice, currency)} → ${formatMoney(largestDecrease.newPrice, currency)}`
+                : 'No decreases in this period'
+            }
+            icon={
+              <ArrowDownRight size={18} />
+            }
+          />
+        </div>
+
+        {/* MAIN TABLE */}
+        <div className="mt-5">
+          <div
+            className="overflow-hidden rounded-3xl border"
+            style={{
+              borderColor:
+                'var(--portal-border)',
+              background:
+                'var(--portal-surface)',
+            }}
+          >
+            <div className="flex flex-col gap-3 border-b px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
+              style={{
+                borderColor:
+                  'var(--portal-border)',
+              }}
+            >
+              <div>
+                <h2 className="text-sm font-black">
+                  Pricing Activity
+                </h2>
+
+                <p
+                  className="mt-1 text-xs"
+                  style={{
+                    color:
+                      'var(--portal-muted)',
+                  }}
+                >
+                  Actual pricing history recorded by
+                  PARTNER.
+                </p>
               </div>
 
+              {refreshing && (
+                <div
+                  className="flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.12em]"
+                  style={{
+                    color:
+                      'var(--portal-accent)',
+                  }}
+                >
+                  <Loader2
+                    size={13}
+                    className="animate-spin"
+                  />
+                  Updating
+                </div>
+              )}
+            </div>
+
+            {pricingChanges.length === 0 ? (
+              <EmptyState
+                title="No pricing changes in this period"
+                description="Try a longer period, or make a price change in Menu Management and the report will update automatically."
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[900px] text-left">
+                  <thead>
+                    <tr
+                      className="border-b text-[9px] font-black uppercase tracking-[0.15em]"
+                      style={{
+                        borderColor:
+                          'var(--portal-border)',
+                        color:
+                          'var(--portal-muted)',
+                      }}
+                    >
+                      <th className="px-5 py-3">
+                        Date
+                      </th>
+
+                      <th className="px-5 py-3">
+                        Item
+                      </th>
+
+                      <th className="px-5 py-3">
+                        Category
+                      </th>
+
+                      <th className="px-5 py-3">
+                        Old Price
+                      </th>
+
+                      <th className="px-5 py-3">
+                        New Price
+                      </th>
+
+                      <th className="px-5 py-3">
+                        Change
+                      </th>
+
+                      <th className="px-5 py-3">
+                        Summary
+                      </th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {pricingChanges.map(
+                      (change) => (
+                        <tr
+                          key={change.id}
+                          className="border-b last:border-b-0"
+                          style={{
+                            borderColor:
+                              'var(--portal-border)',
+                          }}
+                        >
+                          <td className="px-5 py-4 text-xs">
+                            {new Date(
+                              change.createdAt,
+                            ).toLocaleDateString()}
+                          </td>
+
+                          <td className="px-5 py-4">
+                            <div className="text-xs font-black">
+                              {change.itemName}
+                            </div>
+                          </td>
+
+                          <td
+                            className="px-5 py-4 text-xs"
+                            style={{
+                              color:
+                                'var(--portal-muted)',
+                            }}
+                          >
+                            {change.categoryName}
+                          </td>
+
+                          <td className="px-5 py-4 text-xs font-bold">
+                            {formatMoney(
+                              change.oldPrice,
+                              currency,
+                            )}
+                          </td>
+
+                          <td className="px-5 py-4 text-xs font-black">
+                            {formatMoney(
+                              change.newPrice,
+                              currency,
+                            )}
+                          </td>
+
+                          <td className="px-5 py-4">
+                            <ChangeBadge
+                              direction={
+                                change.direction
+                              }
+                              percentage={
+                                change.percentage
+                              }
+                            />
+                          </td>
+
+                          <td
+                            className="max-w-[280px] px-5 py-4 text-xs"
+                            style={{
+                              color:
+                                'var(--portal-muted)',
+                            }}
+                          >
+                            {change.summary}
+                          </td>
+                        </tr>
+                      ),
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* CATEGORY PRICING */}
+        <div className="mt-5">
+          <div
+            className="overflow-hidden rounded-3xl border"
+            style={{
+              borderColor:
+                'var(--portal-border)',
+              background:
+                'var(--portal-surface)',
+            }}
+          >
+            <div
+              className="border-b px-5 py-4"
+              style={{
+                borderColor:
+                  'var(--portal-border)',
+              }}
+            >
+              <h2 className="text-sm font-black">
+                Current Pricing by Category
+              </h2>
+
+              <p
+                className="mt-1 text-xs"
+                style={{
+                  color:
+                    'var(--portal-muted)',
+                }}
+              >
+                Current menu prices, with pricing activity
+                from the selected period.
+              </p>
+            </div>
+
+            {categoryPricing.length === 0 ? (
+              <EmptyState
+                title="No categories found"
+                description="Create menu categories to see category pricing analysis."
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[800px] text-left">
+                  <thead>
+                    <tr
+                      className="border-b text-[9px] font-black uppercase tracking-[0.15em]"
+                      style={{
+                        borderColor:
+                          'var(--portal-border)',
+                        color:
+                          'var(--portal-muted)',
+                      }}
+                    >
+                      <th className="px-5 py-3">
+                        Category
+                      </th>
+
+                      <th className="px-5 py-3">
+                        Items
+                      </th>
+
+                      <th className="px-5 py-3">
+                        Avg Current Price
+                      </th>
+
+                      <th className="px-5 py-3">
+                        Changes
+                      </th>
+
+                      <th className="px-5 py-3">
+                        Increases
+                      </th>
+
+                      <th className="px-5 py-3">
+                        Decreases
+                      </th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {categoryPricing.map(
+                      (category) => (
+                        <tr
+                          key={category.id}
+                          className="border-b last:border-b-0"
+                          style={{
+                            borderColor:
+                              'var(--portal-border)',
+                          }}
+                        >
+                          <td className="px-5 py-4">
+                            <div className="text-xs font-black">
+                              {category.name}
+                            </div>
+                          </td>
+
+                          <td className="px-5 py-4 text-xs">
+                            {category.itemCount}
+                          </td>
+
+                          <td className="px-5 py-4 text-xs font-black">
+                            {formatMoney(
+                              category.averagePrice,
+                              currency,
+                            )}
+                          </td>
+
+                          <td className="px-5 py-4 text-xs font-black">
+                            {category.changes}
+                          </td>
+
+                          <td className="px-5 py-4">
+                            <span
+                              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-black"
+                              style={{
+                                background:
+                                  'rgba(34,197,94,0.10)',
+                                color:
+                                  '#22c55e',
+                              }}
+                            >
+                              <ArrowUpRight
+                                size={12}
+                              />
+                              {category.increases}
+                            </span>
+                          </td>
+
+                          <td className="px-5 py-4">
+                            <span
+                              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-black"
+                              style={{
+                                background:
+                                  'rgba(239,68,68,0.10)',
+                                color:
+                                  '#ef4444',
+                              }}
+                            >
+                              <ArrowDownRight
+                                size={12}
+                              />
+                              {category.decreases}
+                            </span>
+                          </td>
+                        </tr>
+                      ),
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* INSIGHTS */}
+        <div className="mt-5 grid gap-5 lg:grid-cols-2">
+          <div
+            className="rounded-3xl border p-5"
+            style={{
+              borderColor:
+                'var(--portal-border)',
+              background:
+                'var(--portal-surface)',
+            }}
+          >
+            <div className="mb-5 flex items-center gap-3">
+              <div
+                className="flex h-10 w-10 items-center justify-center rounded-xl"
+                style={{
+                  background:
+                    'rgba(83,109,254,0.12)',
+                  color:
+                    'var(--portal-accent)',
+                }}
+              >
+                <BarChart3 size={18} />
+              </div>
+
+              <div>
+                <h2 className="text-sm font-black">
+                  Pricing Insights
+                </h2>
+
+                <p
+                  className="text-xs"
+                  style={{
+                    color:
+                      'var(--portal-muted)',
+                  }}
+                >
+                  Based on actual recorded changes
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              <InsightRow
+                label="Most changed category"
+                value={
+                  mostChangedCategory
+                    ? mostChangedCategory.name
+                    : '—'
+                }
+                detail={
+                  mostChangedCategory
+                    ? `${mostChangedCategory.changes} change${mostChangedCategory.changes === 1 ? '' : 's'} in selected period`
+                    : 'No category changes'
+                }
+              />
+
+              <InsightRow
+                label="Largest increase"
+                value={
+                  largestIncrease
+                    ? `${largestIncrease.percentage! >= 0 ? '+' : ''}${largestIncrease.percentage!.toFixed(1)}%`
+                    : '—'
+                }
+                detail={
+                  largestIncrease
+                    ? largestIncrease.itemName
+                    : 'No increases'
+                }
+              />
+
+              <InsightRow
+                label="Largest decrease"
+                value={
+                  largestDecrease
+                    ? `${largestDecrease.percentage!.toFixed(1)}%`
+                    : '—'
+                }
+                detail={
+                  largestDecrease
+                    ? largestDecrease.itemName
+                    : 'No decreases'
+                }
+              />
+            </div>
+          </div>
+
+          <div
+            className="rounded-3xl border p-5"
+            style={{
+              borderColor:
+                'var(--portal-border)',
+              background:
+                'var(--portal-surface)',
+            }}
+          >
+            <div className="mb-5 flex items-center gap-3">
+              <div
+                className="flex h-10 w-10 items-center justify-center rounded-xl"
+                style={{
+                  background:
+                    'rgba(118,91,213,0.12)',
+                  color:
+                    'var(--portal-accent-2, #765BD5)',
+                }}
+              >
+                <Zap size={18} />
+              </div>
+
+              <div>
+                <h2 className="text-sm font-black">
+                  Recommendation
+                </h2>
+
+                <p
+                  className="text-xs"
+                  style={{
+                    color:
+                      'var(--portal-muted)',
+                  }}
+                >
+                  Automated interpretation
+                </p>
+              </div>
             </div>
 
             <p
-              className="text-[9px]"
+              className="text-sm leading-7"
               style={{
-                color: 'var(--portal-text)',
-                opacity: 0.4,
+                color:
+                  'var(--portal-muted)',
               }}
             >
-              Pricing & Promotions Workspace
+              {recommendation}
             </p>
+
+            <div
+              className="mt-5 flex items-center gap-2 rounded-xl border px-3 py-3 text-[10px] font-bold"
+              style={{
+                borderColor:
+                  'var(--portal-border)',
+                background:
+                  'rgba(83,109,254,0.05)',
+              }}
+            >
+              <CheckCircle2
+                size={14}
+                style={{
+                  color:
+                    'var(--portal-accent)',
+                }}
+              />
+
+              Report uses live menu and pricing-history
+              data.
+            </div>
           </div>
-        </footer>
+        </div>
+
+        {/* DATA STATUS */}
+        <div
+          className="mt-5 flex flex-col gap-2 rounded-2xl border px-4 py-3 text-[10px] font-bold sm:flex-row sm:items-center sm:justify-between"
+          style={{
+            borderColor:
+              'var(--portal-border)',
+            background:
+              'var(--portal-surface)',
+            color:
+              'var(--portal-muted)',
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{
+                background:
+                  '#22c55e',
+              }}
+            />
+
+            Live report data
+          </div>
+
+          <div>
+            {lastUpdated
+              ? `Last updated ${lastUpdated.toLocaleTimeString()}`
+              : 'Updating...'}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function KpiCard({
+  icon,
+  label,
+  value,
+  description,
+  accent,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string | number;
+  description: string;
+  accent?: 'up' | 'down';
+}) {
+  const accentColor =
+    accent === 'up'
+      ? '#22c55e'
+      : accent === 'down'
+        ? '#ef4444'
+        : 'var(--portal-accent)';
+
+  return (
+    <div
+      className="rounded-3xl border p-5"
+      style={{
+        borderColor:
+          'var(--portal-border)',
+        background:
+          'var(--portal-surface)',
+      }}
+    >
+      <div
+        className="mb-4 flex h-9 w-9 items-center justify-center rounded-xl"
+        style={{
+          background:
+            accent === 'up'
+              ? 'rgba(34,197,94,0.10)'
+              : accent === 'down'
+                ? 'rgba(239,68,68,0.10)'
+                : 'rgba(83,109,254,0.10)',
+          color: accentColor,
+        }}
+      >
+        {icon}
+      </div>
+
+      <div
+        className="text-[9px] font-black uppercase tracking-[0.15em]"
+        style={{
+          color:
+            'var(--portal-muted)',
+        }}
+      >
+        {label}
+      </div>
+
+      <div className="mt-1 text-2xl font-black tracking-tight">
+        {value}
+      </div>
+
+      <div
+        className="mt-1 text-[10px]"
+        style={{
+          color:
+            'var(--portal-muted)',
+        }}
+      >
+        {description}
+      </div>
+    </div>
+  );
+}
+
+function MetricPanel({
+  title,
+  value,
+  description,
+  icon,
+}: {
+  title: string;
+  value: string;
+  description: string;
+  icon: React.ReactNode;
+}) {
+  return (
+    <div
+      className="rounded-3xl border p-5"
+      style={{
+        borderColor:
+          'var(--portal-border)',
+        background:
+          'var(--portal-surface)',
+      }}
+    >
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <div
+            className="text-[9px] font-black uppercase tracking-[0.15em]"
+            style={{
+              color:
+                'var(--portal-muted)',
+            }}
+          >
+            {title}
+          </div>
+
+          <div className="mt-2 text-xl font-black">
+            {value}
+          </div>
+
+          <div
+            className="mt-1 text-xs"
+            style={{
+              color:
+                'var(--portal-muted)',
+            }}
+          >
+            {description}
+          </div>
+        </div>
+
+        <div
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+          style={{
+            background:
+              'rgba(83,109,254,0.10)',
+            color:
+              'var(--portal-accent)',
+          }}
+        >
+          {icon}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ChangeBadge({
+  direction,
+  percentage,
+}: {
+  direction:
+    | 'increase'
+    | 'decrease'
+    | 'unchanged';
+  percentage: number | null;
+}) {
+  if (direction === 'increase') {
+    return (
+      <span
+        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-black"
+        style={{
+          background:
+            'rgba(34,197,94,0.10)',
+          color: '#22c55e',
+        }}
+      >
+        <ArrowUpRight size={12} />
+
+        {percentage == null
+          ? 'Increase'
+          : `+${percentage.toFixed(1)}%`}
+      </span>
+    );
+  }
+
+  if (direction === 'decrease') {
+    return (
+      <span
+        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-black"
+        style={{
+          background:
+            'rgba(239,68,68,0.10)',
+          color: '#ef4444',
+        }}
+      >
+        <ArrowDownRight size={12} />
+
+        {percentage == null
+          ? 'Decrease'
+          : `${percentage.toFixed(1)}%`}
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-black"
+      style={{
+        background:
+          'rgba(148,163,184,0.10)',
+        color:
+          'var(--portal-muted)',
+      }}
+    >
+      <Minus size={12} />
+      No change
+    </span>
+  );
+}
+
+function InsightRow({
+  label,
+  value,
+  detail,
+}: {
+  label: string;
+  value: string;
+  detail: string;
+}) {
+  return (
+    <div
+      className="flex items-center justify-between gap-4 rounded-2xl border px-4 py-3"
+      style={{
+        borderColor:
+          'var(--portal-border)',
+      }}
+    >
+      <div>
+        <div className="text-xs font-black">
+          {label}
+        </div>
+
+        <div
+          className="mt-1 text-[10px]"
+          style={{
+            color:
+              'var(--portal-muted)',
+          }}
+        >
+          {detail}
+        </div>
+      </div>
+
+      <div
+        className="shrink-0 text-sm font-black"
+        style={{
+          color:
+            'var(--portal-accent)',
+        }}
+      >
+        {value}
+      </div>
+    </div>
+  );
+}
+
+function EmptyState({
+  title,
+  description,
+}: {
+  title: string;
+  description: string;
+}) {
+  return (
+    <div className="px-6 py-14 text-center">
+      <div
+        className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl"
+        style={{
+          background:
+            'rgba(83,109,254,0.10)',
+          color:
+            'var(--portal-accent)',
+        }}
+      >
+        <BarChart3 size={20} />
+      </div>
+
+      <div className="mt-4 text-sm font-black">
+        {title}
+      </div>
+
+      <div
+        className="mx-auto mt-2 max-w-md text-xs leading-6"
+        style={{
+          color:
+            'var(--portal-muted)',
+        }}
+      >
+        {description}
+      </div>
     </div>
   );
 }

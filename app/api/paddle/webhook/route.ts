@@ -10,10 +10,6 @@ const PADDLE_API_URL =
     ? 'https://api.paddle.com'
     : 'https://sandbox-api.paddle.com';
 
-const paddle = new Paddle(
-  process.env.PADDLE_API_KEY!
-);
-
 const priceToPlan = (
   priceId: string
 ): {
@@ -84,6 +80,18 @@ const priceToPlan = (
 };
 
 export async function POST(request: Request) {
+  const paddleApiKey = process.env.PADDLE_API_KEY;
+  const webhookSecret = process.env.PADDLE_WEBHOOK_SECRET;
+
+  if (!paddleApiKey || !webhookSecret) {
+    return NextResponse.json(
+      { error: 'Paddle is not configured.' },
+      { status: 503 }
+    );
+  }
+
+  const paddle = new Paddle(paddleApiKey);
+
   const signature = request.headers.get(
     'paddle-signature'
   );
@@ -97,12 +105,12 @@ export async function POST(request: Request) {
 
   const body = await request.text();
 
-  let event: any;
+  let event: Awaited<ReturnType<typeof paddle.webhooks.unmarshal>>;
 
   try {
     event = await paddle.webhooks.unmarshal(
       body,
-      process.env.PADDLE_WEBHOOK_SECRET!,
+      webhookSecret,
       signature
     );
   } catch (error) {

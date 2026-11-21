@@ -211,7 +211,7 @@ export async function POST(req: Request) {
       name,
     });
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error(
       'UPDATE TEAM MEMBER NAME ERROR:',
       error
@@ -220,8 +220,9 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         error:
-          error?.message ||
-          'Internal server error.',
+          error instanceof Error
+            ? error.message
+            : 'Internal server error.',
       },
       { status: 500 }
     );

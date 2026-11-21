@@ -237,7 +237,7 @@ export default function PrintersSettingsPage() {
               status: SubscriptionStatus;
               trial_ends_at: string;
             } | null,
-            'orders'
+            'printers'
           )
         );
       }
@@ -805,8 +805,8 @@ export default function PrintersSettingsPage() {
   if (!allowed) {
     return (
       <PlanRequired
-        featureName="Printer settings"
-        requiredPlan="Pro"
+        featureName="Printers & Receipt Designer"
+        requiredPlan="Pro or Enterprise"
       />
     );
   }

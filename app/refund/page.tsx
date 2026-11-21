@@ -132,7 +132,7 @@ export default function RefundPolicyPage() {
               Approved refunds are generally returned through the original
               payment method used for the transaction. The time required for
               the refund to appear may depend on the payment provider and the
-              customer's financial institution.
+              customer&apos;s financial institution.
             </p>
           </section>
 

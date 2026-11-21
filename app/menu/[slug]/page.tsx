@@ -2,14 +2,32 @@
 
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useParams } from 'next/navigation';
-import { supabase } from '@/lib/supabase';
-import { subscribeRestaurantRealtime } from '@/lib/live-sync';
 import {
-  applyRestaurantTheme,
-  defaultRestaurantTheme,
-  loadRestaurantTheme,
-  subscribeRestaurantTheme,
-} from '@/lib/restaurant-theme';
+  AnimatePresence,
+  MotionConfig,
+  motion,
+  useScroll,
+  useSpring,
+  useTransform,
+} from 'motion/react';
+import { supabase } from '@/lib/supabase';
+import { subscribeRestaurantRealtime, subscribeRestaurantSync } from '@/lib/live-sync';
+import {
+  defaultPublicMenuDesign,
+  loadPublicMenuDesign,
+  subscribePublicMenuDesign,
+  type HeroElementId,
+  type PublicMenuDesign,
+  type PublicMenuSectionId,
+} from '@/lib/public-menu-design';
+import {
+  defaultMenuBannerConfig,
+  loadMenuBanners,
+  subscribeMenuBanners,
+  type MenuBannerConfig,
+} from '@/lib/menu-banners';
+import { loadFallbackMenuSizes } from '@/lib/menu-sizes';
+import { PublicMenuBanner } from '@/components/public-menu-banner';
 import {
   MapPin,
   Phone,
@@ -18,14 +36,21 @@ import {
   Mail,
   Globe,
   ArrowDown,
+  ArrowUpRight,
   Sparkles,
-  ScanLine,
   Plus,
   Minus,
   ShoppingBag,
   X,
   ChevronRight,
-  Zap,
+  Search,
+  UtensilsCrossed,
+  Truck,
+  CheckCircle2,
+  AlertCircle,
+  SlidersHorizontal,
+  Check,
+  Store,
 } from 'lucide-react';
 
 interface Category {
@@ -36,9 +61,11 @@ interface Category {
 
 interface MenuExtra {
   id: string;
+  type?: 'extra' | 'sauce' | 'size' | string;
   name: string;
   price: number;
   is_available?: boolean;
+  sort_order?: number;
 }
 
 interface PublicBranch {
@@ -74,6 +101,12 @@ interface CartExtra {
   quantity: number;
 }
 
+interface CartSize {
+  id: string;
+  name: string;
+  price: number;
+}
+
 interface Restaurant {
   id: string;
   name: string;
@@ -99,28 +132,33 @@ interface Restaurant {
 
 interface CartItem extends MenuItem {
   quantity: number;
+  selectedSize: CartSize | null;
   selectedExtras: CartExtra[];
 }
 
 type OrderingOption = 'dine_in' | 'delivery';
 
-const defaultOrderingOptions: OrderingOption[] = [
-  'dine_in',
-  'delivery',
-];
+const defaultOrderingOptions: OrderingOption[] = ['dine_in', 'delivery'];
+
+function getContrastText(hex: string) {
+  const clean = (hex || '').replace('#', '').trim();
+  if (clean.length !== 6) return '#FFFFFF';
+  const r = parseInt(clean.substring(0, 2), 16);
+  const g = parseInt(clean.substring(2, 4), 16);
+  const b = parseInt(clean.substring(4, 6), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.58 ? '#171A24' : '#FFFFFF';
+}
 
 export default function PublicMenuPage() {
   const params = useParams();
   const slug = params?.slug as string;
 
-  const [restaurant, setRestaurant] =
-    useState<Restaurant | null>(null);
-
-  const [categories, setCategories] =
-    useState<Category[]>([]);
-
-  const [menuItems, setMenuItems] =
-    useState<MenuItem[]>([]);
+  const [restaurant, setRestaurant] = useState<Restaurant | null>(null);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
+  const [bannerConfig, setBannerConfig] = useState<MenuBannerConfig>(defaultMenuBannerConfig);
+  const [design, setDesign] = useState<PublicMenuDesign>(defaultPublicMenuDesign);
 
   const [branches, setBranches] = useState<PublicBranch[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState('');
@@ -129,94 +167,118 @@ export default function PublicMenuPage() {
   const [branchRoutingMessage, setBranchRoutingMessage] = useState('');
   const branchSelectionInitialized = useRef(false);
 
-  const [selectedCategory, setSelectedCategory] =
-    useState<string>('all');
+  const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showSearchBar, setShowSearchBar] = useState(false);
 
-  const [cart, setCart] =
-    useState<CartItem[]>([]);
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [tableNumber, setTableNumber] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [showOrderPopup, setShowOrderPopup] = useState(false);
+  const [submittingOrder, setSubmittingOrder] = useState(false);
+  const [orderNotice, setOrderNotice] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
-  const [tableNumber, setTableNumber] =
-    useState('');
+  const [selectedSizesByItem, setSelectedSizesByItem] = useState<Record<string, string>>({});
 
-  const [loading, setLoading] =
-    useState(true);
+  const [selectedExtrasItem, setSelectedExtrasItem] = useState<MenuItem | null>(null);
+  const [modalSizeId, setModalSizeId] = useState<string>('');
+  const [selectedExtras, setSelectedExtras] = useState<Record<string, number>>({});
 
-  const [showOrderPopup, setShowOrderPopup] =
-    useState(true);
-
-  const [selectedExtrasItem, setSelectedExtrasItem] =
-    useState<MenuItem | null>(null);
-
-  const [selectedExtras, setSelectedExtras] =
-    useState<Record<string, number>>({});
-
-  const [theme, setTheme] =
-    useState(defaultRestaurantTheme);
-
-  const [heroReady, setHeroReady] =
-    useState(false);
-
-  const [activeCard, setActiveCard] =
-    useState<string | null>(null);
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
   const [showFeedback, setShowFeedback] = useState(false);
-
   const [feedback, setFeedback] = useState('');
-
   const [feedbackSent, setFeedbackSent] = useState(false);
 
-  const [orderType, setOrderType] = useState<
-    'Delivery' | 'Restaurant'
-  >('Restaurant');
+  const [selectedOrderType, setOrderType] = useState<'Delivery' | 'Restaurant'>('Restaurant');
+  const [customerAddress, setCustomerAddress] = useState('');
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
 
-  const availableOrderingOptions =
-    restaurant?.ordering_options || defaultOrderingOptions;
+  // Window scroll-driven progress & parallax
+  const { scrollY, scrollYProgress } = useScroll();
+  const smoothProgress = useSpring(scrollYProgress, {
+    stiffness: 180,
+    damping: 30,
+    restDelta: 0.001,
+  });
+  const heroArtY = useTransform(scrollY, [0, 560], [0, 56]);
+  const heroTextY = useTransform(scrollY, [0, 560], [0, 24]);
+  const heroCoverScale = useTransform(scrollY, [0, 600], [1, 1.09]);
 
-  const [customerAddress, setCustomerAddress] =
-    useState('');
+  const availableOrderingOptions = useMemo(
+    () => restaurant?.ordering_options || defaultOrderingOptions,
+    [restaurant?.ordering_options]
+  );
 
-  const [customerName, setCustomerName] =
-    useState('');
-
-  const [customerPhone, setCustomerPhone] =
-    useState('');
-
-  useEffect(() => {
+  const orderType: 'Delivery' | 'Restaurant' = useMemo(() => {
     if (
       availableOrderingOptions.includes('dine_in') &&
       availableOrderingOptions.includes('delivery')
     ) {
-      return;
+      return selectedOrderType;
     }
 
-    setOrderType(
-      availableOrderingOptions.includes('delivery')
-        ? 'Delivery'
-        : 'Restaurant'
-    );
-  }, [availableOrderingOptions]);
+    return availableOrderingOptions.includes('delivery') ? 'Delivery' : 'Restaurant';
+  }, [availableOrderingOptions, selectedOrderType]);
+
+  useEffect(() => {
+    if (!orderNotice) return;
+    const timer = window.setTimeout(() => setOrderNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [orderNotice]);
 
   // ==================================================
-  // DISCOUNT HELPERS
+  // SIZE, EXTRA & PRICING HELPERS
   // ==================================================
 
-  const getAdjustedPrice = (item: MenuItem) => {
+  const formatPrice = (price: number) => {
+    const value = Number(price) || 0;
+    if (Number.isInteger(value)) {
+      return value.toString();
+    }
+    return value.toFixed(2);
+  };
+
+  const availableSizesForItem = useCallback((item: MenuItem): MenuExtra[] => {
+    return (item.extras || [])
+      .filter((opt) => opt.type === 'size' && opt.is_available !== false)
+      .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+  }, []);
+
+  const availableAddonsForItem = useCallback((item: MenuItem): MenuExtra[] => {
+    return (item.extras || [])
+      .filter((opt) => opt.type !== 'size' && opt.is_available !== false)
+      .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+  }, []);
+
+  const getActiveSizeForItem = useCallback(
+    (item: MenuItem, overrideSizeId?: string | null): CartSize | null => {
+      const sizes = availableSizesForItem(item);
+      if (sizes.length === 0) return null;
+
+      const desiredId = overrideSizeId ?? selectedSizesByItem[item.id];
+      const match = sizes.find((s) => s.id === desiredId) || sizes[0];
+      return {
+        id: match.id,
+        name: match.name,
+        price: Number(match.price) || 0,
+      };
+    },
+    [availableSizesForItem, selectedSizesByItem]
+  );
+
+  const getBasePriceForSize = (item: MenuItem, size?: CartSize | null) => {
+    if (size) {
+      return Number(size.price) || 0;
+    }
     return Number(item.price) || 0;
   };
 
-  const formatPrice = (price: number) => {
-  const value = Number(price);
-
-  if (Number.isInteger(value)) {
-    return value.toString();
-  }
-
-  return value.toFixed(2);
-};
-
-  const isDiscountCurrentlyActive = (
-    item: MenuItem
-  ) => {
+  const isDiscountCurrentlyActive = (item: MenuItem) => {
     if (
       !item.discount_enabled ||
       !item.discount_type ||
@@ -227,146 +289,62 @@ export default function PublicMenuPage() {
     }
 
     const now = new Date();
-
-    if (item.discount_start_at) {
-      const start = new Date(
-        item.discount_start_at
-      );
-
-      if (now < start) {
-        return false;
-      }
+    if (item.discount_start_at && now < new Date(item.discount_start_at)) {
+      return false;
     }
-
-    if (item.discount_end_at) {
-      const end = new Date(
-        item.discount_end_at
-      );
-
-      if (now > end) {
-        return false;
-      }
+    if (item.discount_end_at && now > new Date(item.discount_end_at)) {
+      return false;
     }
-
     return true;
   };
 
-  const getDiscountedPrice = (
-    item: MenuItem
-  ) => {
+  const getDiscountedPrice = (item: MenuItem, size?: CartSize | null) => {
+    const originalPrice = getBasePriceForSize(item, size);
     if (!isDiscountCurrentlyActive(item)) {
-      return getAdjustedPrice(item);
+      return originalPrice;
     }
 
-    const originalPrice =
-      getAdjustedPrice(item);
-
-    const discountValue =
-      Number(item.discount_value);
-
-    if (
-      item.discount_type ===
-      'percentage'
-    ) {
-      return Math.max(
-        0,
-        originalPrice -
-          (originalPrice * discountValue) /
-            100
-      );
+    const discountValue = Number(item.discount_value) || 0;
+    if (item.discount_type === 'percentage') {
+      return Math.max(0, originalPrice - (originalPrice * discountValue) / 100);
     }
-
-    if (
-      item.discount_type ===
-      'fixed'
-    ) {
-      return Math.max(
-        0,
-        originalPrice - discountValue
-      );
+    if (item.discount_type === 'fixed') {
+      return Math.max(0, originalPrice - discountValue);
     }
-
     return originalPrice;
   };
 
-  const getDiscountLabel = (
-    item: MenuItem
-  ) => {
-    if (
-      !isDiscountCurrentlyActive(item)
-    ) {
-      return '';
+  const getDiscountLabel = (item: MenuItem) => {
+    if (!isDiscountCurrentlyActive(item)) return '';
+    if (item.discount_type === 'percentage') {
+      return `${Number(item.discount_value)}% OFF`;
     }
-
-    if (
-      item.discount_type ===
-      'percentage'
-    ) {
-      return `${Number(
-        item.discount_value
-      )}% OFF`;
+    if (item.discount_type === 'fixed') {
+      return `SAVE ${restaurant?.currency || '$'}${formatPrice(Number(item.discount_value))}`;
     }
-
-    if (
-      item.discount_type ===
-      'fixed'
-    ) {
-      return `SAVE ${
-        restaurant?.currency || '$'
-      }${formatPrice(
-        Number(item.discount_value)
-      )}`;
-    }
-
     return 'SPECIAL OFFER';
   };
 
   // ==================================================
-  // LOAD MENU
+  // LOAD MENU FROM SUPABASE DB
   // ==================================================
 
   const fetchMenu = useCallback(
-    async (
-      restaurantId?: string
-    ) => {
-      const id =
-        restaurantId ||
-        restaurant?.id;
+    async (restaurantId?: string) => {
+      const id = restaurantId || restaurant?.id;
+      if (!id) return;
 
-      if (!id) {
-        return;
-      }
-
-      const {
-        data: categoryData,
-        error: categoryError,
-      } = await supabase
+      const { data: categoryData, error: categoryError } = await supabase
         .from('categories')
-        .select(
-          'id, name, sort_order'
-        )
-        .eq(
-          'restaurant_id',
-          id
-        )
-        .order(
-          'sort_order',
-          {
-            ascending: true,
-          }
-        );
+        .select('id, name, sort_order')
+        .eq('restaurant_id', id)
+        .order('sort_order', { ascending: true });
 
       if (categoryError) {
-        console.error(
-          'Category refresh error:',
-          categoryError
-        );
+        console.error('Category refresh error:', categoryError);
       }
 
-      const {
-        data: itemData,
-        error: itemError,
-      } = await supabase
+      const { data: itemData, error: itemError } = await supabase
         .from('menu_items')
         .select(`
           id,
@@ -384,37 +362,22 @@ export default function PublicMenuPage() {
           branch_ids,
           menu_item_extras (
             id,
+            type,
             name,
             price,
             is_available,
             sort_order
           )
         `)
-        .eq(
-          'restaurant_id',
-          id
-        )
-        .eq(
-          'is_available',
-          true
-        )
-        .order(
-          'sort_order',
-          {
-            ascending: true,
-          }
-        );
+        .eq('restaurant_id', id)
+        .eq('is_available', true)
+        .order('sort_order', { ascending: true });
 
       if (itemError) {
-        console.error(
-          'Menu refresh error:',
-          itemError
-        );
+        console.error('Menu refresh error:', itemError);
       }
 
-      setCategories(
-        categoryData || []
-      );
+      const dbSizes = await loadFallbackMenuSizes(supabase, id);
 
       type PublicMenuItemRow = {
         id: string;
@@ -430,154 +393,126 @@ export default function PublicMenuPage() {
         discount_enabled: boolean;
         discount_start_at: string | null;
         discount_end_at: string | null;
-        menu_item_extras?: Array<{
-          id: string;
-          name: string;
-          price: number;
-          is_available?: boolean;
-          sort_order?: number;
-        }>;
+        menu_item_extras?: MenuExtra[];
       };
 
-      const mappedItems: MenuItem[] =
-        (itemData || []).map(
-          (
-            item: PublicMenuItemRow
-          ) => ({
-            ...item,
-            extras:
-              item.menu_item_extras ||
-              [],
-          })
-        );
+      const mappedItems: MenuItem[] = (itemData || []).map((item: PublicMenuItemRow) => {
+        const dbExtras = item.menu_item_extras || [];
+        const hasDbSizes = dbExtras.some((opt) => opt.type === 'size');
+        const itemSizes: MenuExtra[] = hasDbSizes
+          ? []
+          : dbSizes
+              .filter((size) => size.menu_item_id === item.id)
+              .map((size) => ({
+                id: size.id,
+                type: 'size' as const,
+                name: size.name,
+                price: Number(size.price) || 0,
+                is_available: size.is_available,
+                sort_order: size.sort_order,
+              }));
 
-      setMenuItems(
-        mappedItems
-      );
+        return {
+          ...item,
+          extras: [...dbExtras, ...itemSizes],
+        };
+      });
+
+      setCategories(categoryData || []);
+      setMenuItems(mappedItems);
     },
     [restaurant?.id]
   );
 
   // ==================================================
-  // RESTAURANT THEME
+  // PUBLIC DESIGN & AD BANNERS REALTIME SUBSCRIPTIONS
   // ==================================================
 
   useEffect(() => {
-    const restaurantId: string =
-      restaurant?.id ?? '';
-
-    if (!restaurantId) {
-      return;
-    }
+    const restaurantId: string = restaurant?.id ?? '';
+    if (!restaurantId) return;
 
     let active = true;
 
-    async function loadTheme() {
-      const nextTheme =
-        await loadRestaurantTheme(
-          supabase,
-          restaurantId
-        );
+    async function loadVisualSettings() {
+      const [nextDesign, nextBanners] = await Promise.all([
+        loadPublicMenuDesign(supabase, restaurantId),
+        loadMenuBanners(supabase, restaurantId),
+      ]);
 
-      if (!active) {
-        return;
-      }
-
-      setTheme(nextTheme);
-      applyRestaurantTheme(nextTheme);
+      if (!active) return;
+      setDesign(nextDesign);
+      setBannerConfig(nextBanners);
     }
 
-    loadTheme();
+    void loadVisualSettings();
 
-    const unsubscribe =
-      subscribeRestaurantTheme(
-        supabase,
-        restaurantId,
-        (nextTheme) => {
-          if (!active) {
-            return;
-          }
+    const unsubscribeDesign = subscribePublicMenuDesign(supabase, restaurantId, (next) => {
+      if (active) setDesign(next);
+    });
 
-          setTheme(nextTheme);
-          applyRestaurantTheme(nextTheme);
-        }
-      );
+    const unsubscribeBanners = subscribeMenuBanners(supabase, restaurantId, (next) => {
+      if (active) setBannerConfig(next);
+    });
 
     return () => {
       active = false;
-      unsubscribe();
+      unsubscribeDesign();
+      unsubscribeBanners();
     };
   }, [restaurant?.id]);
 
   // ==================================================
-  // REALTIME
+  // REALTIME DATA SYNC (MENU, CATEGORIES, SIZES, EXTRAS)
   // ==================================================
 
   useEffect(() => {
-    if (!restaurant?.id) {
-      return;
-    }
+    if (!restaurant?.id) return;
+    const rid = restaurant.id;
 
-    const unsubscribe =
-      subscribeRestaurantRealtime(
-        supabase,
-        {
-          restaurantId:
-            restaurant.id,
-          name:
-            'public-menu',
-          tables: [
-            'menu_items',
-            'categories',
-            'menu_item_extras',
-          ],
-          onChange:
-            async () => {
-              const {
-                data:
-                  updatedRestaurant,
-              } =
-                await supabase
-                  .from(
-                    'restaurants'
-                  )
-                  .select(
-                    'id, name, description, logo_url, currency, email, whatsapp_number, phone_number, mobile_number, website_url, facebook_url, instagram_url, twitter_url, address, price_adjustment_mode, price_adjustment_direction, price_adjustment_enabled, price_adjustment_value, ordering_options'
-                  )
-                  .eq(
-                    'id',
-                    restaurant.id
-                  )
-                  .single();
+    const refreshAll = async () => {
+      const { data: updatedRestaurant } = await supabase
+        .from('restaurants')
+        .select(
+          'id, name, description, logo_url, currency, email, whatsapp_number, phone_number, mobile_number, website_url, facebook_url, instagram_url, twitter_url, address, price_adjustment_mode, price_adjustment_direction, price_adjustment_enabled, price_adjustment_value, delivery_fee, ordering_options'
+        )
+        .eq('id', rid)
+        .single();
 
-              if (
-                updatedRestaurant
-              ) {
-                setRestaurant(
-                  (current) =>
-                    current
-                      ? {
-                          ...current,
-                          ...updatedRestaurant,
-                        }
-                      : current
-                );
-              }
+      if (updatedRestaurant) {
+        setRestaurant((current) =>
+          current ? { ...current, ...updatedRestaurant } : current
+        );
+      }
 
-              await fetchMenu(
-                restaurant.id
-              );
-            },
-        }
-      );
+      await fetchMenu(rid);
+    };
+
+    const unsubscribeRealtime = subscribeRestaurantRealtime(supabase, {
+      restaurantId: rid,
+      name: 'public-menu',
+      tables: [
+        'menu_items',
+        'categories',
+        'menu_item_extras',
+        'menu_item_sizes',
+        'restaurant_ad_banners',
+        'public_menu_designs',
+      ],
+      onChange: refreshAll,
+    });
+
+    const unsubscribeSync = subscribeRestaurantSync(rid, (detail) => {
+      if (detail.source === 'menu') {
+        void refreshAll();
+      }
+    });
 
     return () => {
-      unsubscribe();
+      unsubscribeRealtime();
+      unsubscribeSync();
     };
-  }, [
-    restaurant?.id,
-    fetchMenu,
-  ]);
+  }, [restaurant?.id, fetchMenu]);
 
   // ==================================================
   // INITIAL LOAD
@@ -585,188 +520,120 @@ export default function PublicMenuPage() {
 
   useEffect(() => {
     async function loadInitialMenu() {
-      if (!slug) {
-        return;
-      }
-
+      if (!slug) return;
       setLoading(true);
 
-      const {
-        data: restaurantData,
-        error: restaurantError,
-      } = await supabase
+      const { data: restaurantData, error: restaurantError } = await supabase
         .from('restaurants')
         .select(
           'id, name, description, logo_url, currency, email, whatsapp_number, phone_number, mobile_number, website_url, facebook_url, instagram_url, twitter_url, address, price_adjustment_mode, price_adjustment_direction, price_adjustment_enabled, price_adjustment_value, delivery_fee, ordering_options'
         )
-        .eq(
-          'slug',
-          slug
-        )
+        .eq('slug', slug)
         .single();
 
-      if (
-        restaurantError ||
-        !restaurantData
-      ) {
-        console.error(
-          restaurantError
-        );
-
+      if (restaurantError || !restaurantData) {
+        console.error(restaurantError);
         setLoading(false);
         return;
       }
 
-      const restaurantWithPricing: Restaurant =
-        {
-          id:
-            restaurantData.id,
-          name:
-            restaurantData.name,
-          description:
-            restaurantData.description ||
-            null,
-          logo_url:
-            restaurantData.logo_url ||
-            null,
-          currency:
-            restaurantData.currency ||
-            '$',
-          email:
-            restaurantData.email ||
-            null,
-          whatsapp_number:
-            restaurantData.whatsapp_number ||
-            '',
-          phone_number:
-            restaurantData.phone_number ||
-            null,
-          mobile_number:
-            restaurantData.mobile_number ||
-            null,
-          website_url:
-            restaurantData.website_url ||
-            null,
-          facebook_url:
-            restaurantData.facebook_url ||
-            null,
-          instagram_url:
-            restaurantData.instagram_url ||
-            null,
-          twitter_url:
-            restaurantData.twitter_url ||
-            null,
-          address:
-            restaurantData.address ||
-            null,
-          price_adjustment_mode:
-            restaurantData.price_adjustment_mode ||
-            null,
-          price_adjustment_direction:
-            restaurantData.price_adjustment_direction ||
-            null,
-          price_adjustment_enabled:
-            restaurantData.price_adjustment_enabled ===
-            true,
-          price_adjustment_value:
-            restaurantData.price_adjustment_value ??
-            null,
-          delivery_fee: Number(restaurantData.delivery_fee) || 0,
-          ordering_options:
-            Array.isArray(restaurantData.ordering_options) &&
-            restaurantData.ordering_options.length > 0
-              ? restaurantData.ordering_options.filter(
-                  (option: string): option is OrderingOption =>
-                    option === 'dine_in' || option === 'delivery'
-                )
-              : defaultOrderingOptions,
-        };
+      const restaurantInfo: Restaurant = {
+        id: restaurantData.id,
+        name: restaurantData.name,
+        description: restaurantData.description || null,
+        logo_url: restaurantData.logo_url || null,
+        currency: restaurantData.currency || '$',
+        email: restaurantData.email || null,
+        whatsapp_number: restaurantData.whatsapp_number || '',
+        phone_number: restaurantData.phone_number || null,
+        mobile_number: restaurantData.mobile_number || null,
+        website_url: restaurantData.website_url || null,
+        facebook_url: restaurantData.facebook_url || null,
+        instagram_url: restaurantData.instagram_url || null,
+        twitter_url: restaurantData.twitter_url || null,
+        address: restaurantData.address || null,
+        price_adjustment_mode: restaurantData.price_adjustment_mode || null,
+        price_adjustment_direction: restaurantData.price_adjustment_direction || null,
+        price_adjustment_enabled: restaurantData.price_adjustment_enabled === true,
+        price_adjustment_value: restaurantData.price_adjustment_value ?? null,
+        delivery_fee: Number(restaurantData.delivery_fee) || 0,
+        ordering_options:
+          Array.isArray(restaurantData.ordering_options) &&
+          restaurantData.ordering_options.length > 0
+            ? restaurantData.ordering_options.filter(
+                (option: string): option is OrderingOption =>
+                  option === 'dine_in' || option === 'delivery'
+              )
+            : defaultOrderingOptions,
+      };
 
-      setRestaurant(
-        restaurantWithPricing
-      );
+      setRestaurant(restaurantInfo);
 
-      const branchResponse = await fetch(`/api/menu/${encodeURIComponent(slug)}/branches`);
-      const branchPayload = branchResponse.ok
-        ? await branchResponse.json() as { branches?: PublicBranch[] }
-        : { branches: [] };
-      const activeBranches = branchPayload.branches || [];
-      setBranches(activeBranches);
-      const mainBranchId = activeBranches.find((branch) => branch.is_main)?.id || activeBranches[0]?.id || '';
-      setSelectedBranchId(mainBranchId);
+      try {
+        const branchResponse = await fetch(`/api/menu/${encodeURIComponent(slug)}/branches`);
+        const branchPayload = branchResponse.ok
+          ? ((await branchResponse.json()) as { branches?: PublicBranch[] })
+          : { branches: [] };
+        const activeBranches = branchPayload.branches || [];
+        setBranches(activeBranches);
+        const mainBranchId =
+          activeBranches.find((branch) => branch.is_main)?.id || activeBranches[0]?.id || '';
+        setSelectedBranchId(mainBranchId);
+      } catch {
+        setBranches([]);
+      }
       branchSelectionInitialized.current = true;
 
-      await fetchMenu(
-        restaurantData.id
-      );
+      const [initialDesign, initialBanners] = await Promise.all([
+        loadPublicMenuDesign(supabase, restaurantData.id),
+        loadMenuBanners(supabase, restaurantData.id),
+        fetchMenu(restaurantData.id),
+      ]);
 
+      setDesign(initialDesign);
+      setBannerConfig(initialBanners);
       setLoading(false);
-
-      requestAnimationFrame(() => {
-        setTimeout(
-          () => setHeroReady(true),
-          100
-        );
-      });
     }
 
-    loadInitialMenu();
-  }, [
-    slug,
-    fetchMenu,
-  ]);
+    void loadInitialMenu();
+  }, [slug, fetchMenu]);
 
   // ==================================================
-  // CART
+  // CART HELPERS
   // ==================================================
 
-  const getExtraSignature = (
-    extras: CartExtra[] = []
-  ) =>
-    [...extras]
+  const getCartLineSignature = (size: CartSize | null, extras: CartExtra[] = []) => {
+    const sizeKey = size ? `size:${size.id}:${size.name}:${Number(size.price || 0)}` : 'size:default';
+    const extrasKey = [...extras]
       .map(
         (extra) =>
-          `${extra.id}:${extra.name}:${Number(
-            extra.price || 0
-          )}:${Number(
-            extra.quantity || 0
-          )}`
+          `${extra.id}:${extra.name}:${Number(extra.price || 0)}:${Number(extra.quantity || 0)}`
       )
       .sort()
       .join('|');
+    return `${sizeKey}__${extrasKey}`;
+  };
 
   const addToCart = (
     item: MenuItem,
-    extras: CartExtra[] = []
+    extras: CartExtra[] = [],
+    sizeOverride?: CartSize | null
   ) => {
-    setCart((prev) => {
-      const signature =
-        getExtraSignature(
-          extras
-        );
+    const chosenSize =
+      sizeOverride !== undefined ? sizeOverride : getActiveSizeForItem(item);
 
-      const existing =
-        prev.find(
-          (x) =>
-            x.id === item.id &&
-            getExtraSignature(
-              x.selectedExtras
-            ) === signature
-        );
+    const signature = getCartLineSignature(chosenSize, extras);
+
+    setCart((prev) => {
+      const existing = prev.find(
+        (x) =>
+          x.id === item.id &&
+          getCartLineSignature(x.selectedSize, x.selectedExtras) === signature
+      );
 
       if (existing) {
-        return prev.map(
-          (x) =>
-            x.id === item.id &&
-            getExtraSignature(
-              x.selectedExtras
-            ) === signature
-              ? {
-                  ...x,
-                  quantity:
-                    x.quantity + 1,
-                }
-              : x
+        return prev.map((x) =>
+          x === existing ? { ...x, quantity: x.quantity + 1 } : x
         );
       }
 
@@ -775,218 +642,125 @@ export default function PublicMenuPage() {
         {
           ...item,
           quantity: 1,
-          selectedExtras:
-            extras,
+          selectedSize: chosenSize,
+          selectedExtras: extras,
         },
       ];
     });
-
-    setShowOrderPopup(true);
   };
 
   const decreaseQuantity = (
     id: string,
-    extras: CartExtra[] = []
+    extras: CartExtra[] = [],
+    size: CartSize | null = null
   ) => {
-    const signature =
-      getExtraSignature(
-        extras
-      );
+    const signature = getCartLineSignature(size, extras);
 
     setCart((prev) =>
       prev
         .map((item) =>
           item.id === id &&
-          getExtraSignature(
-            item.selectedExtras
-          ) === signature
-            ? {
-                ...item,
-                quantity:
-                  item.quantity - 1,
-              }
+          getCartLineSignature(item.selectedSize, item.selectedExtras) === signature
+            ? { ...item, quantity: item.quantity - 1 }
             : item
         )
         .filter(
           (item) =>
             !(
               item.id === id &&
-              getExtraSignature(
-                item.selectedExtras
-              ) === signature
-            ) ||
-            item.quantity > 0
+              getCartLineSignature(item.selectedSize, item.selectedExtras) === signature
+            ) || item.quantity > 0
         )
     );
   };
 
   const removeExtraFromCart = (
     itemId: string,
+    currentSize: CartSize | null,
     currentExtras: CartExtra[],
     extraId: string
   ) => {
-    const updatedExtras =
-      currentExtras.filter(
-        (extra) =>
-          extra.id !== extraId
-      );
+    const currentSignature = getCartLineSignature(currentSize, currentExtras);
+    const updatedExtras = currentExtras.filter((extra) => extra.id !== extraId);
+    const updatedSignature = getCartLineSignature(currentSize, updatedExtras);
 
     setCart((prev) => {
-      const currentItem =
-        prev.find(
-          (item) =>
-            item.id === itemId &&
-            getExtraSignature(
-              item.selectedExtras
-            ) ===
-              getExtraSignature(
-                currentExtras
-              )
-        );
+      const currentItem = prev.find(
+        (item) =>
+          item.id === itemId &&
+          getCartLineSignature(item.selectedSize, item.selectedExtras) === currentSignature
+      );
+      if (!currentItem) return prev;
 
-      if (!currentItem) {
-        return prev;
-      }
-
-      const existingLine =
-        prev.find(
-          (item) =>
-            item.id === itemId &&
-            item !== currentItem &&
-            getExtraSignature(
-              item.selectedExtras
-            ) ===
-              getExtraSignature(
-                updatedExtras
-              )
-        );
+      const existingLine = prev.find(
+        (item) =>
+          item.id === itemId &&
+          item !== currentItem &&
+          getCartLineSignature(item.selectedSize, item.selectedExtras) === updatedSignature
+      );
 
       if (existingLine) {
         return prev
-          .filter(
-            (item) =>
-              item !== currentItem
-          )
+          .filter((item) => item !== currentItem)
           .map((item) =>
-            item ===
-            existingLine
-              ? {
-                  ...item,
-                  quantity:
-                    item.quantity +
-                    currentItem.quantity,
-                }
+            item === existingLine
+              ? { ...item, quantity: item.quantity + currentItem.quantity }
               : item
           );
       }
 
-      return prev.map(
-        (item) =>
-          item === currentItem
-            ? {
-                ...item,
-                selectedExtras:
-                  updatedExtras,
-              }
-            : item
+      return prev.map((item) =>
+        item === currentItem ? { ...item, selectedExtras: updatedExtras } : item
       );
     });
   };
 
   const changeExtraQuantity = (
     itemId: string,
+    currentSize: CartSize | null,
     currentExtras: CartExtra[],
     extraId: string,
     delta: number
   ) => {
-    const currentSignature =
-      getExtraSignature(
-        currentExtras
-      );
+    const currentSignature = getCartLineSignature(currentSize, currentExtras);
 
     setCart((prev) => {
-      const currentItem =
-        prev.find(
-          (item) =>
-            item.id === itemId &&
-            getExtraSignature(
-              item.selectedExtras
-            ) === currentSignature
-        );
+      const currentItem = prev.find(
+        (item) =>
+          item.id === itemId &&
+          getCartLineSignature(item.selectedSize, item.selectedExtras) === currentSignature
+      );
+      if (!currentItem) return prev;
 
-      if (!currentItem) {
-        return prev;
-      }
+      const updatedExtras = currentExtras
+        .map((extra) =>
+          extra.id === extraId
+            ? { ...extra, quantity: Math.max(0, Number(extra.quantity || 0) + delta) }
+            : extra
+        )
+        .filter((extra) => Number(extra.quantity || 0) > 0);
 
-      const updatedExtras =
-        currentExtras
-          .map((extra) =>
-            extra.id === extraId
-              ? {
-                  ...extra,
-                  quantity:
-                    Math.max(
-                      0,
-                      Number(
-                        extra.quantity ||
-                          0
-                      ) +
-                        delta
-                    ),
-                }
-              : extra
-          )
-          .filter(
-            (extra) =>
-              Number(
-                extra.quantity || 0
-              ) > 0
-          );
+      const updatedSignature = getCartLineSignature(currentSize, updatedExtras);
 
-      const updatedSignature =
-        getExtraSignature(
-          updatedExtras
-        );
-
-      const existingLine =
-        prev.find(
-          (item) =>
-            item !== currentItem &&
-            item.id === itemId &&
-            getExtraSignature(
-              item.selectedExtras
-            ) ===
-              updatedSignature
-        );
+      const existingLine = prev.find(
+        (item) =>
+          item !== currentItem &&
+          item.id === itemId &&
+          getCartLineSignature(item.selectedSize, item.selectedExtras) === updatedSignature
+      );
 
       if (existingLine) {
         return prev
-          .filter(
-            (item) =>
-              item !== currentItem
-          )
+          .filter((item) => item !== currentItem)
           .map((item) =>
-            item ===
-            existingLine
-              ? {
-                  ...item,
-                  quantity:
-                    item.quantity +
-                    currentItem.quantity,
-                }
+            item === existingLine
+              ? { ...item, quantity: item.quantity + currentItem.quantity }
               : item
           );
       }
 
-      return prev.map(
-        (item) =>
-          item === currentItem
-            ? {
-                ...item,
-                selectedExtras:
-                  updatedExtras,
-              }
-            : item
+      return prev.map((item) =>
+        item === currentItem ? { ...item, selectedExtras: updatedExtras } : item
       );
     });
   };
@@ -994,81 +768,52 @@ export default function PublicMenuPage() {
   const clearCart = () => {
     setCart([]);
     setTableNumber('');
-    setShowOrderPopup(true);
+    setShowOrderPopup(false);
   };
 
-  const getTotalItemQuantity = (
-    id: string
-  ) => {
+  const getTotalItemQuantity = (id: string) => {
     return cart
-      .filter(
-        (item) =>
-          item.id === id
-      )
-      .reduce(
-        (sum, item) =>
-          sum + item.quantity,
-        0
-      );
+      .filter((item) => item.id === id)
+      .reduce((sum, item) => sum + item.quantity, 0);
   };
 
-  const activeCart =
-    cart.filter(
-      (cartItem) =>
-        menuItems.some(
-          (menuItem) =>
-            menuItem.id ===
-            cartItem.id
-        )
-    );
-
-  const getCartLinePrice = (
-    item: CartItem
-  ) => {
-    const itemPrice =
-      getDiscountedPrice(
-        item
-      );
-
-    const extrasPrice =
-      item.selectedExtras.reduce(
-        (sum, extra) =>
-          sum +
-          Number(
-            extra.price || 0
-          ) *
-            Number(
-              extra.quantity || 0
-            ),
-        0
-      );
-
+  const getActiveSizeQuantity = (item: MenuItem) => {
+    const activeSize = getActiveSizeForItem(item);
+    const sig = getCartLineSignature(activeSize, []);
     return (
-      itemPrice +
-      extrasPrice
+      cart.find(
+        (c) =>
+          c.id === item.id &&
+          getCartLineSignature(c.selectedSize, c.selectedExtras) === sig
+      )?.quantity || 0
     );
   };
 
-  const totalItems =
-    activeCart.reduce(
-      (sum, item) =>
-        sum + item.quantity,
-      0
-    );
+  const activeCart = cart.filter((cartItem) =>
+    menuItems.some((menuItem) => menuItem.id === cartItem.id)
+  );
 
-  const totalPrice =
-    activeCart.reduce(
-      (sum, item) =>
-        sum +
-        getCartLinePrice(
-          item
-        ) *
-          item.quantity,
+  const getCartLinePrice = (item: CartItem) => {
+    const itemPrice = getDiscountedPrice(item, item.selectedSize);
+    const extrasPrice = item.selectedExtras.reduce(
+      (sum, extra) =>
+        sum + Number(extra.price || 0) * Number(extra.quantity || 0),
       0
     );
+    return itemPrice + extrasPrice;
+  };
+
+  const totalItems = activeCart.reduce((sum, item) => sum + item.quantity, 0);
+  const totalPrice = activeCart.reduce(
+    (sum, item) => sum + getCartLinePrice(item) * item.quantity,
+    0
+  );
+  const activeDeliveryFee =
+    orderType === 'Delivery' ? Math.max(0, Number(restaurant?.delivery_fee) || 0) : 0;
+  const grandTotal = totalPrice + activeDeliveryFee;
 
   // ==================================================
-  // CREATE DATABASE ORDER
+  // BRANCH & ORDER CREATION
   // ==================================================
 
   const findNearestBranch = async () => {
@@ -1094,8 +839,7 @@ export default function PublicMenuPage() {
       const endLatitude = radians(Number(branch.latitude));
       const haversine =
         Math.sin(deltaLatitude / 2) ** 2 +
-        Math.cos(startLatitude) * Math.cos(endLatitude) *
-        Math.sin(deltaLongitude / 2) ** 2;
+        Math.cos(startLatitude) * Math.cos(endLatitude) * Math.sin(deltaLongitude / 2) ** 2;
       return 6371 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
     };
 
@@ -1117,26 +861,18 @@ export default function PublicMenuPage() {
     } else {
       const mainBranch = branches.find((branch) => branch.is_main) || branches[0];
       if (mainBranch) setSelectedBranchId(mainBranch.id);
-      setBranchRoutingMessage('Using the main branch. Allow location access and add branch coordinates for nearest-branch routing.');
+      setBranchRoutingMessage('Using the main branch.');
     }
     setFindingNearestBranch(false);
   };
 
-  const createDatabaseOrder = async (
-    channel: 'Waiter' | 'WhatsApp'
-  ) => {
+  const createDatabaseOrder = async (channel: 'Waiter' | 'WhatsApp') => {
     if (!restaurant) {
-      return {
-        success: false,
-        error: 'Restaurant not found.',
-      };
+      return { success: false, error: 'Restaurant not found.' };
     }
 
     if (cart.length === 0) {
-      return {
-        success: false,
-        error: 'Your order is empty.',
-      };
+      return { success: false, error: 'Your order is empty.' };
     }
 
     let orderBranchId = selectedBranchId;
@@ -1150,7 +886,7 @@ export default function PublicMenuPage() {
       setBranchRoutingMessage(
         nearestBranch
           ? `Nearest branch selected: ${nearestBranch.name}`
-          : 'Location unavailable; using the main branch.'
+          : 'Using the main branch.'
       );
     }
 
@@ -1158,154 +894,97 @@ export default function PublicMenuPage() {
       return { success: false, error: 'Please choose an active branch for this order.' };
     }
 
-    const unavailableCartItem = cart.find((item) =>
-      item.branch_ids && item.branch_ids.length > 0 && !item.branch_ids.includes(orderBranchId)
+    const unavailableCartItem = cart.find(
+      (item) =>
+        item.branch_ids &&
+        item.branch_ids.length > 0 &&
+        !item.branch_ids.includes(orderBranchId)
     );
     if (unavailableCartItem) {
       return {
         success: false,
-        error: `${unavailableCartItem.name} is not available at ${branches.find((branch) => branch.id === selectedBranchId)?.name || 'the selected branch'}. Remove it or choose another branch.`,
+        error: `${unavailableCartItem.name} is not available at ${
+          branches.find((branch) => branch.id === selectedBranchId)?.name || 'the selected branch'
+        }. Remove it or choose another branch.`,
       };
     }
 
-    // Table is required for internal waiter orders.
-    // For WhatsApp we allow it to remain optional.
-    if (
-      orderType === 'Restaurant' &&
-      !tableNumber.trim()
-    ) {
-      return {
-        success: false,
-        error: 'Please enter the table number.',
-      };
+    if (orderType === 'Restaurant' && !tableNumber.trim()) {
+      return { success: false, error: 'Please enter your table number.' };
     }
 
     if (
       orderType === 'Delivery' &&
-      (!customerName.trim() ||
-        !customerPhone.trim() ||
-        !customerAddress.trim())
+      (!customerName.trim() || !customerPhone.trim() || !customerAddress.trim())
     ) {
       return {
         success: false,
-        error:
-          'Please enter your name, phone number, and full delivery address.',
+        error: 'Please enter your name, phone number, and delivery address.',
       };
     }
 
     const orderId = crypto.randomUUID();
-    const deliveryFee = orderType === 'Delivery'
-      ? Math.max(0, Number(restaurant.delivery_fee) || 0)
-      : 0;
+    const deliveryFee =
+      orderType === 'Delivery' ? Math.max(0, Number(restaurant.delivery_fee) || 0) : 0;
 
-    const { data: createdOrder, error: orderError } =
-      await supabase
-        .from('orders')
-        .insert({
-          id: orderId,
-          restaurant_id: restaurant.id,
-          branch_id: orderBranchId,
-          customer_name:
-            orderType === 'Delivery'
-              ? customerName.trim()
-              : 'Guest',
-          customer_phone:
-            orderType === 'Delivery'
-              ? customerPhone.trim()
-              : null,
-          table_number:
-            orderType === 'Restaurant'
-              ? tableNumber.trim()
-              : null,
-          customer_address:
-            orderType === 'Delivery'
-              ? customerAddress.trim()
-              : null,
-          status: 'New',
-          channel,
-          delivery_fee: deliveryFee,
-          total: totalPrice + deliveryFee,
-        })
-        .select('order_number')
-        .single();
+    const { data: createdOrder, error: orderError } = await supabase
+      .from('orders')
+      .insert({
+        id: orderId,
+        restaurant_id: restaurant.id,
+        branch_id: orderBranchId,
+        customer_name: orderType === 'Delivery' ? customerName.trim() : 'Guest',
+        customer_phone: orderType === 'Delivery' ? customerPhone.trim() : null,
+        table_number: orderType === 'Restaurant' ? tableNumber.trim() : null,
+        customer_address: orderType === 'Delivery' ? customerAddress.trim() : null,
+        status: 'New',
+        channel,
+        delivery_fee: deliveryFee,
+        total: totalPrice + deliveryFee,
+      })
+      .select('order_number')
+      .single();
 
     if (orderError) {
-      console.error(
-        'Order creation error:',
-        orderError
-      );
-
       return {
         success: false,
-        error:
-          orderError?.message ||
-          'Could not create the order.',
+        error: orderError?.message || 'Could not create the order.',
       };
     }
 
     if (!createdOrder?.order_number) {
-      console.error(
-        'Order was created without a generated order number:',
-        createdOrder
-      );
-
-      await supabase
-        .from('orders')
-        .delete()
-        .eq('id', orderId);
-
+      await supabase.from('orders').delete().eq('id', orderId);
       return {
         success: false,
-        error:
-          'The order number was not generated. Please try again.',
+        error: 'The order number was not generated. Please try again.',
       };
     }
 
     const orderItems = cart.map((item) => {
+      const sizeText = item.selectedSize ? ` (${item.selectedSize.name})` : '';
       const extrasText =
         item.selectedExtras.length > 0
           ? ` + ${item.selectedExtras
-              .map(
-                (extra) =>
-                  `${extra.name} × ${extra.quantity}`
-              )
+              .map((extra) => `${extra.name} × ${extra.quantity}`)
               .join(', ')}`
           : '';
 
       return {
         order_id: orderId,
         menu_item_id: item.id,
-        item_name:
-          `${item.name}${extrasText}`,
+        item_name: `${item.name}${sizeText}${extrasText}`,
         quantity: item.quantity,
-        unit_price:
-          getCartLinePrice(item),
+        unit_price: getCartLinePrice(item),
       };
     });
 
-    const { error: itemsError } =
-      await supabase
-        .from('order_items')
-        .insert(orderItems);
+    const { error: itemsError } = await supabase.from('order_items').insert(orderItems);
 
     if (itemsError) {
-      console.error(
-        'Order items creation error:',
-        itemsError
-      );
-
-      // Remove the parent order if its items
-      // could not be created.
-      await supabase
-        .from('orders')
-        .delete()
-        .eq('id', orderId);
-
+      await supabase.from('orders').delete().eq('id', orderId);
       return {
         success: false,
-        error:
-          itemsError.message ||
-          'Could not create order items.',
+        error: itemsError.message || 'Could not create order items.',
       };
     }
 
@@ -1316,76 +995,76 @@ export default function PublicMenuPage() {
     };
   };
 
-  // ==================================================
-  // WHATSAPP ORDER
-  // ==================================================
+  const handleSendToOrders = async () => {
+    if (submittingOrder) return;
+    setSubmittingOrder(true);
+    setOrderNotice(null);
 
-  const handleWhatsAppOrder = async () => {
-    if (!restaurant || cart.length === 0) {
-      return;
-    }
-
-    if (!restaurant.whatsapp_number) {
-      alert(
-        'WhatsApp number is not configured for this restaurant.'
-      );
-      return;
-    }
-
-    // FIRST create the order in the database
-    const result =
-      await createDatabaseOrder(
-        'WhatsApp'
-      );
+    const result = await createDatabaseOrder('Waiter');
+    setSubmittingOrder(false);
 
     if (!result.success) {
-      alert(
-        result.error ||
-          'Could not create the order.'
-      );
+      setOrderNotice({
+        type: 'error',
+        message: result.error || 'Could not create the order.',
+      });
       return;
     }
 
-    const items = cart
+    setCart([]);
+    setTableNumber('');
+    setCustomerAddress('');
+    setShowOrderPopup(false);
+    setOrderNotice({
+      type: 'success',
+      message: `Order #${result.orderNumber} has been sent to the kitchen.`,
+    });
+  };
+
+  const handleWhatsAppOrder = async () => {
+    if (!restaurant || cart.length === 0 || submittingOrder) return;
+
+    if (!restaurant.whatsapp_number) {
+      setOrderNotice({
+        type: 'error',
+        message: 'WhatsApp number is not configured for this restaurant.',
+      });
+      return;
+    }
+
+    setSubmittingOrder(true);
+    setOrderNotice(null);
+
+    const result = await createDatabaseOrder('WhatsApp');
+    setSubmittingOrder(false);
+
+    if (!result.success) {
+      setOrderNotice({
+        type: 'error',
+        message: result.error || 'Could not create the order.',
+      });
+      return;
+    }
+
+    const lines = cart
       .map((item) => {
-        const activeDiscount =
-          isDiscountCurrentlyActive(item);
-
-        const originalPrice =
-          getAdjustedPrice(item);
-
-        const finalPrice =
-          getCartLinePrice(item);
-
+        const activeDiscount = isDiscountCurrentlyActive(item);
+        const originalPrice = getBasePriceForSize(item, item.selectedSize);
+        const finalPrice = getCartLinePrice(item);
+        const sizeText = item.selectedSize ? ` (${item.selectedSize.name})` : '';
         const extrasText =
           item.selectedExtras.length > 0
             ? ` + ${item.selectedExtras
-                .map(
-                  (extra) =>
-                    `${extra.name} × ${extra.quantity}`
-                )
+                .map((extra) => `${extra.name} × ${extra.quantity}`)
                 .join(', ')}`
             : '';
 
-        const priceText =
-        `${restaurant.currency}${formatPrice(
-          finalPrice * item.quantity
-        )}`;
+        const priceText = `${restaurant.currency}${formatPrice(finalPrice * item.quantity)}`;
 
         if (activeDiscount) {
-          return (
-            `${item.quantity}x ${item.name}${extrasText} — ` +
-            `${priceText} ` +
-            `(was ${restaurant.currency}${formatPrice(
-                originalPrice * item.quantity
-              )})`
-          );
+          return `${item.quantity}x ${item.name}${sizeText}${extrasText} — ${priceText} (was ${restaurant.currency}${formatPrice(originalPrice * item.quantity)})`;
         }
-
-        return (
-          `${item.quantity}x ${item.name}${extrasText} — ` +
-          `${priceText}`
-        );
+        return `${item.quantity}x ${item.name}${sizeText}${extrasText} — ${priceText}`;
       })
       .join('\n');
 
@@ -1393,401 +1072,371 @@ export default function PublicMenuPage() {
       `*New Order - ${restaurant.name}*\n\n` +
       (orderType === 'Restaurant'
         ? `*Order Type:* Inside Restaurant\n*Table:* ${tableNumber}\n\n`
-        : `*Order Type:* Delivery\n*Address:* ${customerAddress}\n\n`) +
+        : `*Order Type:* Delivery\n*Name:* ${customerName}\n*Phone:* ${customerPhone}\n*Address:* ${customerAddress}\n\n`) +
       `*Order Number:* #${result.orderNumber}\n\n` +
-      `*Order:*\n${items}\n\n` +
-      `*Total:* ${
-        restaurant.currency
-      }${formatPrice(totalPrice)}`;
+      `*Order:*\n${lines}\n\n` +
+      (activeDeliveryFee > 0
+        ? `*Delivery Fee:* ${restaurant.currency}${formatPrice(activeDeliveryFee)}\n`
+        : '') +
+      `*Total:* ${restaurant.currency}${formatPrice(grandTotal)}`;
 
-    const phone =
-      restaurant.whatsapp_number.replace(
-        /[^0-9]/g,
-        ''
-      );
+    const phone = restaurant.whatsapp_number.replace(/[^0-9]/g, '');
+    const waUrl = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
 
-    window.open(
-      `https://wa.me/${phone}?text=${encodeURIComponent(
-        message
-      )}`,
-      '_blank'
-    );
+    const popup = window.open(waUrl, '_blank', 'noopener,noreferrer');
+    if (!popup) {
+      window.location.href = waUrl;
+    }
 
-    // Clear after successful order creation
     setCart([]);
     setTableNumber('');
     setCustomerAddress('');
     setCustomerName('');
     setCustomerPhone('');
     setShowOrderPopup(false);
+    setOrderNotice({
+      type: 'success',
+      message: `Order #${result.orderNumber} recorded and opening WhatsApp.`,
+    });
   };
 
   // ==================================================
-  // CATEGORY
+  // NAVIGATION & PERSONALIZATION
   // ==================================================
 
-  const scrollToCategory = (
-    id: string
-  ) => {
+  const scrollToCategory = (id: string) => {
     setSelectedCategory(id);
-
     if (id === 'all') {
-      window.scrollTo({
-        top: 0,
+      document.getElementById('menu-grid-anchor')?.scrollIntoView({
         behavior: 'smooth',
+        block: 'start',
       });
-
       return;
     }
 
     setTimeout(() => {
-      document
-        .getElementById(
-          `category-${id}`
-        )
-        ?.scrollIntoView({
-          behavior: 'smooth',
-          block: 'start',
-        });
-    }, 50);
+      document.getElementById(`category-${id}`)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 60);
   };
 
-  // ==================================================
-  // EXTRAS
-  // ==================================================
-
-  const availableExtrasForItem = (
-    item: MenuItem
-  ) => {
-    const extras =
-      item.extras &&
-      item.extras.length > 0
-        ? item.extras
-        : [];
-
-    return extras.filter(
-      (extra) =>
-        extra.is_available !==
-        false
-    );
+  const scrollToDish = (itemId: string) => {
+    setSelectedCategory('all');
+    setSearchQuery('');
+    setTimeout(() => {
+      document.getElementById(`dish-${itemId}`)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    }, 60);
   };
 
-  const openExtrasSelector = (
-    item: MenuItem
-  ) => {
-    const extras =
-      availableExtrasForItem(
-        item
-      );
+  const openExtrasSelector = (item: MenuItem) => {
+    const sizes = availableSizesForItem(item);
+    const addons = availableAddonsForItem(item);
 
-    if (extras.length === 0) {
-      addToCart(
-        item,
-        []
-      );
+    if (sizes.length === 0 && addons.length === 0) {
+      addToCart(item, [], null);
       return;
     }
 
-    const initialChoices =
-      Object.fromEntries(
-        extras.map(
-          (extra) => [
-            extra.id,
-            0,
-          ]
-        )
-      );
+    if (addons.length === 0 && sizes.length > 0) {
+      const activeSize = getActiveSizeForItem(item);
+      addToCart(item, [], activeSize);
+      return;
+    }
 
-    setSelectedExtras(
-      initialChoices
-    );
+    const activeSize = getActiveSizeForItem(item);
+    setModalSizeId(activeSize?.id || sizes[0]?.id || '');
 
-    setSelectedExtrasItem(
-      item
-    );
+    const initialChoices = Object.fromEntries(addons.map((extra) => [extra.id, 0]));
+    setSelectedExtras(initialChoices);
+    setSelectedExtrasItem(item);
   };
 
-  const increaseSelectedExtra = (
-    extraId: string
-  ) => {
-    setSelectedExtras(
-      (prev) => ({
+  const openCustomizeModal = (item: MenuItem) => {
+    const sizes = availableSizesForItem(item);
+    const addons = availableAddonsForItem(item);
+    if (sizes.length === 0 && addons.length === 0) {
+      addToCart(item, [], null);
+      return;
+    }
+    const activeSize = getActiveSizeForItem(item);
+    setModalSizeId(activeSize?.id || sizes[0]?.id || '');
+    setSelectedExtras(Object.fromEntries(addons.map((extra) => [extra.id, 0])));
+    setSelectedExtrasItem(item);
+  };
+
+  const increaseSelectedExtra = (extraId: string) => {
+    setSelectedExtras((prev) => ({
+      ...prev,
+      [extraId]: (prev[extraId] || 0) + 1,
+    }));
+  };
+
+  const decreaseSelectedExtra = (extraId: string) => {
+    setSelectedExtras((prev) => ({
+      ...prev,
+      [extraId]: Math.max(0, (prev[extraId] || 0) - 1),
+    }));
+  };
+
+  const confirmSelectedExtras = () => {
+    if (!selectedExtrasItem) return;
+
+    const chosenSize = getActiveSizeForItem(selectedExtrasItem, modalSizeId);
+    const addons = availableAddonsForItem(selectedExtrasItem)
+      .filter((extra) => (selectedExtras[extra.id] || 0) > 0)
+      .map((extra) => ({
+        id: extra.id,
+        name: extra.name,
+        price: Number(extra.price || 0),
+        quantity: selectedExtras[extra.id] || 0,
+      }));
+
+    if (chosenSize) {
+      setSelectedSizesByItem((prev) => ({
         ...prev,
-        [extraId]:
-          (prev[extraId] || 0) +
-          1,
-      })
-    );
+        [selectedExtrasItem.id]: chosenSize.id,
+      }));
+    }
+
+    addToCart(selectedExtrasItem, addons, chosenSize);
+    setSelectedExtrasItem(null);
+    setSelectedExtras({});
   };
 
-  const decreaseSelectedExtra = (
-    extraId: string
-  ) => {
-    setSelectedExtras(
-      (prev) => ({
-        ...prev,
-        [extraId]:
-          Math.max(
-            0,
-            (prev[extraId] || 0) -
-              1
-          ),
-      })
+  const modalSizesList = selectedExtrasItem ? availableSizesForItem(selectedExtrasItem) : [];
+  const modalAddonsList = selectedExtrasItem ? availableAddonsForItem(selectedExtrasItem) : [];
+  const modalExtraAddons = modalAddonsList.filter((o) => o.type !== 'sauce');
+  const modalSauceAddons = modalAddonsList.filter((o) => o.type === 'sauce');
+
+  const branchFilteredItems = useMemo(() => {
+    return menuItems.filter(
+      (item) =>
+        !item.branch_ids ||
+        item.branch_ids.length === 0 ||
+        !selectedBranchId ||
+        item.branch_ids.includes(selectedBranchId)
     );
-  };
+  }, [menuItems, selectedBranchId]);
 
-  const confirmSelectedExtras =
-    () => {
-      if (
-        !selectedExtrasItem
-      ) {
-        return;
-      }
+  const categoryCounts = useMemo(() => {
+    const map: Record<string, number> = {};
+    branchFilteredItems.forEach((item) => {
+      map[item.category_id] = (map[item.category_id] || 0) + 1;
+    });
+    return map;
+  }, [branchFilteredItems]);
 
-      const extras =
-        availableExtrasForItem(
-          selectedExtrasItem
-        )
-          .filter(
-            (extra) =>
-              (selectedExtras[
-                extra.id
-              ] || 0) > 0
-          )
-          .map((extra) => ({
-            id: extra.id,
-            name: extra.name,
-            price: Number(
-              extra.price || 0
-            ),
-            quantity:
-              selectedExtras[
-                extra.id
-              ] || 0,
-          }));
+  const visibleCategoryCount = useMemo(
+    () => categories.filter((c) => (categoryCounts[c.id] || 0) > 0).length,
+    [categories, categoryCounts]
+  );
 
-      addToCart(
-        selectedExtrasItem,
-        extras
-      );
+  const heroVisualDishes = useMemo(() => {
+    const withPhotos = branchFilteredItems.filter(
+      (item) => Boolean(item.image_url) && !brokenImages[item.id]
+    );
+    return withPhotos.slice(0, 3);
+  }, [branchFilteredItems, brokenImages]);
 
-      setSelectedExtrasItem(
-        null
-      );
+  const discountedDishes = useMemo(() => {
+    return branchFilteredItems.filter((item) => isDiscountCurrentlyActive(item)).slice(0, 6);
+  }, [branchFilteredItems]);
 
-      setSelectedExtras({});
-    };
+  const normalizedQuery = searchQuery.trim().toLowerCase();
 
-  const selectedExtrasList =
-    selectedExtrasItem
-      ? availableExtrasForItem(
-          selectedExtrasItem
-        )
-      : [];
+  const matchingFilteredCount = useMemo(() => {
+    return branchFilteredItems.filter((item) => {
+      const sizes = availableSizesForItem(item);
+      const matchesCategory =
+        selectedCategory === 'all' || item.category_id === selectedCategory;
+      const matchesSearch =
+        !normalizedQuery ||
+        item.name.toLowerCase().includes(normalizedQuery) ||
+        (item.description || '').toLowerCase().includes(normalizedQuery) ||
+        sizes.some((s) => s.name.toLowerCase().includes(normalizedQuery));
+      return matchesCategory && matchesSearch;
+    }).length;
+  }, [branchFilteredItems, selectedCategory, normalizedQuery, availableSizesForItem]);
+
+  const activeBranch = useMemo(
+    () => branches.find((b) => b.id === selectedBranchId) || null,
+    [branches, selectedBranchId]
+  );
 
   // ==================================================
-  // CATEGORY COUNTS
+  // DESIGN-DRIVEN STYLING TOKENS
   // ==================================================
 
-  const categoryCounts =
-    useMemo(() => {
-      const map: Record<
-        string,
-        number
-      > = {};
+  const hasHeroCover = Boolean(design.cover_image_url && !brokenImages['hero-cover']);
+  const heroContrast = hasHeroCover ? '#FFFFFF' : getContrastText(design.hero_bg_color);
+  const heroIsDark = heroContrast === '#FFFFFF';
+  const heroMutedColor = heroIsDark ? 'rgba(255,255,255,0.78)' : 'rgba(23,26,36,0.72)';
+  const heroGlassBg = heroIsDark ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.72)';
+  const heroGlassBorder = heroIsDark ? 'rgba(255,255,255,0.18)' : 'rgba(23,26,36,0.14)';
 
-      menuItems.forEach(
-        (item) => {
-          map[item.category_id] =
-            (map[
-              item.category_id
-            ] || 0) + 1;
-        }
-      );
+  const buttonText =
+    design.button_text_color || getContrastText(design.accent_color);
+  const accentSoftBg = `${design.accent_color}1C`;
+  const accentGradient = `linear-gradient(135deg, ${design.accent_color}, ${design.secondary_accent_color})`;
 
-      return map;
-    }, [menuItems]);
+  const headingFont =
+    design.font_pairing === 'serif-editorial'
+      ? 'var(--font-display-serif), Georgia, serif'
+      : 'var(--font-public-sans), system-ui, sans-serif';
+
+  const headingWeightClass =
+    design.font_pairing === 'bold-display' ? 'font-black uppercase tracking-tight' : 'font-black';
+
+  const cardRadius =
+    design.card_corner_radius === 'soft'
+      ? '14px'
+      : design.card_corner_radius === 'pill'
+      ? '30px'
+      : '22px';
+
+  const innerRadius =
+    design.card_corner_radius === 'soft'
+      ? '10px'
+      : design.card_corner_radius === 'pill'
+      ? '22px'
+      : '16px';
+
+  const gridColumnsClass =
+    design.menu_columns === 1
+      ? 'grid-cols-1 max-w-4xl mx-auto'
+      : design.menu_columns === 3
+      ? 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3'
+      : 'grid-cols-1 md:grid-cols-2';
+
+  const cardPresentationStyle = (highlighted = false) => ({
+    borderRadius: cardRadius,
+    background:
+      design.card_style === 'glass'
+        ? `${design.surface_color}D8`
+        : design.card_style === 'minimal-luxe'
+        ? 'transparent'
+        : design.surface_color,
+    borderColor:
+      design.card_style === 'editorial-border'
+        ? `${design.accent_color}55`
+        : highlighted
+        ? `${design.accent_color}88`
+        : design.border_color,
+    boxShadow:
+      design.card_style === 'elevated'
+        ? `0 22px 44px -18px ${design.accent_color}26`
+        : design.card_style === 'glass'
+        ? `0 16px 38px -18px rgba(0,0,0,0.35)`
+        : undefined,
+    backdropFilter: design.card_style === 'glass' ? 'blur(14px)' : undefined,
+  });
+
+  const isCinematic = design.animation_intensity === 'cinematic';
+  const isLively = design.animation_intensity === 'lively' || isCinematic;
+  const isSubtle = design.animation_intensity === 'subtle';
+
+  const sectionSpacingStyle =
+    design.section_spacing === 'compact'
+      ? { blockPy: 'py-3 sm:py-4', cardGap: 'gap-3.5 sm:gap-4', listSpace: 'space-y-8' }
+      : design.section_spacing === 'airy'
+      ? { blockPy: 'py-7 sm:py-10', cardGap: 'gap-5 sm:gap-6', listSpace: 'space-y-14 sm:space-y-16' }
+      : { blockPy: 'py-5 sm:py-6', cardGap: 'gap-4 sm:gap-5', listSpace: 'space-y-10 sm:space-y-12' };
+
+  const heroResolvedCentered =
+    design.hero_alignment === 'center'
+      ? true
+      : design.hero_alignment === 'left'
+      ? false
+      : design.layout_mode === 'magazine-stack';
 
   // ==================================================
-  // LOADING
+  // LOADING & NOT FOUND
   // ==================================================
 
   if (loading) {
     return (
       <div
-        className="min-h-screen flex items-center justify-center relative overflow-hidden"
+        className="min-h-screen flex items-center justify-center px-6"
         style={{
-          background:
-            theme.public_background,
-          color:
-            theme.public_text,
+          background: design.bg_color,
+          color: design.text_color,
+          fontFamily: 'var(--font-public-sans), system-ui, sans-serif',
         }}
       >
-        <div
-          className="absolute w-[500px] h-[500px] rounded-full blur-[150px] animate-pulse"
-          style={{
-            background:
-              `${theme.public_accent}18`,
-          }}
-        />
-
-        <div
-          className="absolute w-[2px] h-[70vh] opacity-20 animate-[pulse_3s_ease-in-out_infinite]"
-          style={{
-            background:
-              theme.public_accent,
-          }}
-        />
-
-        <div className="relative z-10 text-center">
-
+        <motion.div
+          initial={{ opacity: 0, scale: 0.94 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.35 }}
+          className="text-center"
+        >
           <div
-            className="relative mx-auto w-20 h-20 rounded-full border flex items-center justify-center"
+            className="relative mx-auto w-24 h-24 rounded-full border flex items-center justify-center shadow-xl"
             style={{
-              borderColor:
-                `${theme.public_accent}70`,
-              boxShadow:
-                `0 0 50px ${theme.public_accent}20`,
+              borderColor: `${design.accent_color}45`,
+              background: design.surface_color,
             }}
           >
             <div
-              className="absolute inset-2 rounded-full border animate-spin"
+              className="absolute inset-1.5 rounded-full border-2 border-transparent animate-spin"
               style={{
-                borderColor:
-                  `${theme.public_border}`,
-                borderTopColor:
-                  theme.public_accent,
+                borderTopColor: design.accent_color,
+                borderRightColor: design.secondary_accent_color,
               }}
             />
-
             <img
               src="/partnerlogo-icon.png"
-              alt="PARTNER"
-              className="relative h-12 w-12 rounded-full object-cover"
+              alt="Partner"
+              referrerPolicy="no-referrer"
+              className="relative h-14 w-14 rounded-full object-cover"
             />
           </div>
-
-          <p
-            className="mt-7 text-[9px] font-bold tracking-[0.5em]"
-            style={{
-              color:
-                theme.public_text,
-            }}
-          >
-              Partner
+          <p className="mt-5 text-xs font-bold uppercase tracking-[0.26em] opacity-75">
+            Preparing Menu
           </p>
-
-          <div className="mt-5 flex items-center justify-center gap-2">
-            <span
-              className="w-1.5 h-1.5 rounded-full animate-pulse"
-              style={{
-                background:
-                  theme.public_accent,
-              }}
-            />
-
-            <span
-              className="text-[8px] uppercase tracking-[0.3em]"
-              style={{
-                color:
-                  theme.public_accent_soft,
-              }}
-            >
-              Initializing menu
-            </span>
-          </div>
-
-        </div>
+        </motion.div>
       </div>
     );
   }
-
-  // ==================================================
-  // NOT FOUND
-  // ==================================================
 
   if (!restaurant) {
     return (
       <div
         className="min-h-screen flex items-center justify-center px-6"
         style={{
-          background:
-            theme.public_background,
-          color:
-            theme.public_text,
+          background: design.bg_color,
+          color: design.text_color,
+          fontFamily: 'var(--font-public-sans), system-ui, sans-serif',
         }}
       >
         <div className="text-center max-w-sm">
-
           <div
-            className="w-20 h-20 mx-auto rounded-full border flex items-center justify-center"
+            className="w-16 h-16 mx-auto rounded-2xl border flex items-center justify-center"
             style={{
-              borderColor:
-                `${theme.public_accent}55`,
-              boxShadow:
-                `0 0 60px ${theme.public_accent}12`,
+              borderColor: design.border_color,
+              background: design.surface_color,
+              color: design.accent_color,
             }}
           >
-            <span
-              className="font-serif text-3xl"
-              style={{
-                color:
-                  theme.public_accent,
-              }}
-            >
-              N
-            </span>
+            <UtensilsCrossed className="w-7 h-7" />
           </div>
-
           <h1
-            className="mt-7 text-2xl font-serif"
-            style={{
-              color:
-                theme.public_text,
-            }}
+            className="mt-5 text-2xl font-black"
+            style={{ fontFamily: headingFont }}
           >
-            Restaurant not found
+            Menu not found
           </h1>
-
-          <p
-            className="mt-2 text-sm"
-            style={{
-              color:
-                `${theme.public_text}66`,
-            }}
-          >
-            We could not find this menu.
+          <p className="mt-2 text-sm" style={{ color: design.muted_text_color }}>
+            We could not find a restaurant menu at this address.
           </p>
-
         </div>
       </div>
     );
   }
-  
-  // ==================================================
-  // PAGE
-  // ==================================================
-
-  const getContrastText = (hex: string) => {
-    const clean = hex.replace("#", "");
-
-    if (clean.length !== 6) return "#FFFFFF";
-
-    const r = parseInt(clean.substring(0, 2), 16);
-    const g = parseInt(clean.substring(2, 4), 16);
-    const b = parseInt(clean.substring(4, 6), 16);
-
-    const luminance =
-      (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-
-    return luminance > 0.58
-      ? "#171A24"
-      : "#FFFFFF";
-  };
-
-  const heroTextColor = getContrastText(
-    theme.public_hero_background
-  );
 
   const handleFeedbackSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -1798,1349 +1447,1046 @@ export default function PublicMenuPage() {
     setFeedbackSent(true);
   };
 
-  return (
-    <div
-      className="min-h-screen overflow-x-hidden"
-      style={{
-        background: theme.public_background,
-        color: theme.public_text,
-      }}
-    >
+  const hasActiveBanner =
+    bannerConfig.enabled &&
+    bannerConfig.slides.some((s) => s.isActive && (s.title.trim() || s.imageUrl));
 
-      {restaurant?.email && (
-        <div className="fixed bottom-5 right-5 z-50 flex flex-col items-end gap-3 sm:bottom-7 sm:right-7">
-        {showFeedback && (
-          <div className="w-[min(calc(100vw-2.5rem),360px)] rounded-3xl border p-5 shadow-2xl" style={{ background: theme.public_surface, borderColor: theme.public_border, color: theme.public_text }}>
-            <div className="mb-4 flex items-start justify-between gap-4">
-              <div>
-                <p className="text-[9px] font-black uppercase tracking-[0.18em]" style={{ color: theme.public_accent }}>Contact us</p>
-                <h2 className="mt-1 text-lg font-black">How was your experience?</h2>
-              </div>
-              <button type="button" onClick={() => setShowFeedback(false)} aria-label="Close feedback" className="rounded-full p-1" style={{ color: `${theme.public_text}80` }}>
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleFeedbackSubmit}>
-              <textarea
-                value={feedback}
-                onChange={(event) => { setFeedback(event.target.value); setFeedbackSent(false); }}
-                required
-                rows={4}
-                placeholder="Share your feedback with us..."
-                className="w-full resize-none rounded-2xl border px-3 py-3 text-sm outline-none"
-                style={{ background: theme.public_background, borderColor: theme.public_border, color: theme.public_text }}
-              />
-              <button type="submit" className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-xs font-black uppercase tracking-[0.12em]" style={{ background: theme.public_accent, color: getContrastText(theme.public_accent) }}>
-                <Mail className="h-4 w-4" />
-                {feedbackSent ? 'Opening email app' : 'Send feedback'}
-              </button>
-            </form>
-          </div>
+  const renderHeroLogo = () => {
+    if (!design.show_logo) return null;
+    return (
+      <div className="relative shrink-0">
+        {isLively && (
+          <motion.div
+            aria-hidden="true"
+            animate={{ rotate: 360 }}
+            transition={{ duration: 24, repeat: Infinity, ease: 'linear' }}
+            className="absolute -inset-2 rounded-full border border-dashed opacity-55 will-change-transform"
+            style={{ borderColor: design.accent_color }}
+          />
         )}
-        <button
-          type="button"
-          onClick={() => setShowFeedback((current) => !current)}
-          className="inline-flex items-center gap-2 rounded-full border px-4 py-3 text-xs font-black shadow-xl transition hover:-translate-y-0.5"
-          style={{ background: theme.public_surface, borderColor: theme.public_border, color: theme.public_text }}
+        <div
+          className="relative h-20 w-20 sm:h-24 sm:w-24 rounded-full overflow-hidden border-2 p-1 shadow-2xl"
+          style={{
+            background: design.surface_color,
+            borderColor: design.accent_color,
+          }}
         >
-          <MessageCircle className="h-4 w-4" style={{ color: theme.public_accent }} />
-          Feedback
-        </button>
+          <div className="h-full w-full rounded-full overflow-hidden flex items-center justify-center">
+            {restaurant.logo_url && !brokenImages['restaurant-logo'] ? (
+              <img
+                src={restaurant.logo_url}
+                alt={restaurant.name}
+                referrerPolicy="no-referrer"
+                onError={() =>
+                  setBrokenImages((prev) => ({
+                    ...prev,
+                    'restaurant-logo': true,
+                  }))
+                }
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <span
+                className="text-3xl sm:text-4xl font-black"
+                style={{
+                  fontFamily: headingFont,
+                  color: design.accent_color,
+                }}
+              >
+                {restaurant.name.charAt(0).toUpperCase()}
+              </span>
+            )}
+          </div>
         </div>
-      )}
+      </div>
+    );
+  };
 
-      {/* ==================================================
-          FUTURISTIC GLOBAL ATMOSPHERE
-      ================================================== */}
+  const renderContactLinks = (centered = false) => {
+    if (!design.show_contact_links) return null;
+    const hasAny =
+      restaurant.phone_number ||
+      restaurant.mobile_number ||
+      restaurant.whatsapp_number ||
+      restaurant.website_url ||
+      restaurant.email;
 
-      <style jsx global>{`
-        @keyframes novaFloat {
-          0%, 100% {
-            transform: translate3d(0, 0, 0);
-          }
-          50% {
-            transform: translate3d(0, -14px, 0);
-          }
+    if (!hasAny) return null;
+
+    return (
+      <motion.div
+        initial={isSubtle ? false : { opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.45, delay: 0.22 }}
+        className={`mt-6 flex flex-wrap items-center gap-2 ${
+          centered ? 'justify-center' : 'justify-center lg:justify-start'
+        }`}
+      >
+        {restaurant.phone_number && (
+          <a
+            href={`tel:${restaurant.phone_number}`}
+            className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold whitespace-nowrap backdrop-blur-md transition hover:-translate-y-0.5"
+            style={{
+              borderColor: heroGlassBorder,
+              background: heroGlassBg,
+              color: heroContrast,
+            }}
+          >
+            <Phone className="h-3.5 w-3.5 shrink-0" style={{ color: design.accent_color }} />
+            <span>Call</span>
+          </a>
+        )}
+
+        {restaurant.mobile_number && (
+          <a
+            href={`tel:${restaurant.mobile_number}`}
+            className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold whitespace-nowrap backdrop-blur-md transition hover:-translate-y-0.5"
+            style={{
+              borderColor: heroGlassBorder,
+              background: heroGlassBg,
+              color: heroContrast,
+            }}
+          >
+            <Smartphone className="h-3.5 w-3.5 shrink-0" style={{ color: design.accent_color }} />
+            <span>Mobile</span>
+          </a>
+        )}
+
+        {restaurant.whatsapp_number && (
+          <a
+            href={`https://wa.me/${restaurant.whatsapp_number.replace(/[^0-9]/g, '')}`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold whitespace-nowrap backdrop-blur-md transition hover:-translate-y-0.5"
+            style={{
+              borderColor: `${design.accent_color}75`,
+              background: `${design.accent_color}26`,
+              color: heroContrast,
+            }}
+          >
+            <MessageCircle className="h-3.5 w-3.5 shrink-0" style={{ color: design.accent_color }} />
+            <span>WhatsApp</span>
+          </a>
+        )}
+
+        {restaurant.website_url && (
+          <a
+            href={
+              restaurant.website_url.startsWith('http')
+                ? restaurant.website_url
+                : `https://${restaurant.website_url}`
+            }
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold whitespace-nowrap backdrop-blur-md transition hover:-translate-y-0.5"
+            style={{
+              borderColor: heroGlassBorder,
+              background: heroGlassBg,
+              color: heroContrast,
+            }}
+          >
+            <Globe className="h-3.5 w-3.5 shrink-0" style={{ color: design.accent_color }} />
+            <span>Website</span>
+          </a>
+        )}
+
+        {restaurant.email && (
+          <a
+            href={`mailto:${restaurant.email}`}
+            className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold whitespace-nowrap backdrop-blur-md transition hover:-translate-y-0.5"
+            style={{
+              borderColor: heroGlassBorder,
+              background: heroGlassBg,
+              color: heroContrast,
+            }}
+          >
+            <Mail className="h-3.5 w-3.5 shrink-0" style={{ color: design.accent_color }} />
+            <span>Email</span>
+          </a>
+        )}
+      </motion.div>
+    );
+  };
+
+  const renderHeroCtas = (centered = false) => (
+    <motion.div
+      initial={isSubtle ? false : { opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.45, delay: 0.26 }}
+      className={`mt-7 flex flex-wrap items-center gap-3 ${
+        centered ? 'justify-center' : 'justify-center lg:justify-start'
+      }`}
+    >
+      <motion.button
+        whileHover={{ y: -2, scale: 1.03 }}
+        whileTap={{ scale: 0.96 }}
+        type="button"
+        onClick={() =>
+          document
+            .getElementById('menu-interface')
+            ?.scrollIntoView({ behavior: 'smooth' })
         }
-
-        @keyframes novaFloatSlow {
-          0%, 100% {
-            transform: translate3d(0, 0, 0) rotate(0deg);
-          }
-          50% {
-            transform: translate3d(10px, -18px, 0) rotate(8deg);
-          }
-        }
-
-        @keyframes novaScan {
-          0% {
-            transform: translateY(-120%);
-            opacity: 0;
-          }
-          15% {
-            opacity: .7;
-          }
-          85% {
-            opacity: .7;
-          }
-          100% {
-            transform: translateY(120%);
-            opacity: 0;
-          }
-        }
-
-        @keyframes novaPulse {
-          0%, 100% {
-            opacity: .25;
-            transform: scale(1);
-          }
-          50% {
-            opacity: .65;
-            transform: scale(1.08);
-          }
-        }
-
-        @keyframes novaOrbit {
-          from {
-            transform: rotate(0deg);
-          }
-          to {
-            transform: rotate(360deg);
-          }
-        }
-
-        @keyframes novaReveal {
-          from {
-            opacity: 0;
-            transform: translateY(35px) scale(.97);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0) scale(1);
-          }
-        }
-
-        @keyframes novaShimmer {
-          0% {
-            transform: translateX(-120%);
-          }
-          100% {
-            transform: translateX(220%);
-          }
-        }
-
-        @keyframes novaGridMove {
-          from {
-            background-position: 0 0;
-          }
-          to {
-            background-position: 80px 80px;
-          }
-        }
-
-        .nova-float {
-          animation: novaFloat 6s ease-in-out infinite;
-        }
-
-        .nova-float-slow {
-          animation: novaFloatSlow 9s ease-in-out infinite;
-        }
-
-        .nova-orbit {
-          animation: novaOrbit 18s linear infinite;
-        }
-
-        .nova-scan {
-          animation: novaScan 5s ease-in-out infinite;
-        }
-
-        .nova-pulse {
-          animation: novaPulse 4s ease-in-out infinite;
-        }
-
-        .nova-reveal {
-          animation: novaReveal .8s cubic-bezier(.2,.8,.2,1) both;
-        }
-
-        .nova-hide-scrollbar {
-          scrollbar-width: none;
-        }
-
-        .nova-hide-scrollbar::-webkit-scrollbar {
-          display: none;
-        }
-
-        .nova-card {
-          transform-style: preserve-3d;
-          transition:
-            transform .5s cubic-bezier(.2,.8,.2,1),
-            box-shadow .5s ease,
-            border-color .3s ease;
-        }
-
-        .nova-card:hover {
-          transform:
-            perspective(1200px)
-            translateY(-8px)
-            rotateX(1deg);
-        }
-
-        .nova-image {
-          transition:
-            transform 1.2s cubic-bezier(.2,.8,.2,1),
-            filter .8s ease;
-        }
-
-        .nova-card:hover .nova-image {
-          transform: scale(1.07);
-          filter: saturate(1.08);
-        }
-
-        .nova-shimmer {
-          position: relative;
-          overflow: hidden;
-        }
-
-        .nova-shimmer::after {
-          content: "";
-          position: absolute;
-          inset: 0;
-          width: 45%;
-          background: linear-gradient(
-            90deg,
-            transparent,
-            rgba(255,255,255,.10),
-            transparent
-          );
-          transform: translateX(-120%);
-          animation: novaShimmer 5s ease-in-out infinite;
-          pointer-events: none;
-        }
-
-        @media (prefers-reduced-motion: reduce) {
-          *,
-          *::before,
-          *::after {
-            animation-duration: .01ms !important;
-            animation-iteration-count: 1 !important;
-            scroll-behavior: auto !important;
-            transition-duration: .01ms !important;
-          }
-        }
-      `}</style>
-
-      {/* ==================================================
-          HERO / SPATIAL RESTAURANT INTRO
-      ================================================== */}
-
-      <section
-        className="relative min-h-[92svh] overflow-hidden"
+        className="group relative overflow-hidden inline-flex items-center gap-2.5 rounded-xl px-6 py-3.5 text-xs sm:text-sm font-black tracking-wide whitespace-nowrap shadow-xl"
         style={{
-          background:
-            theme.public_hero_background,
+          background: accentGradient,
+          color: buttonText,
+          boxShadow: `0 18px 40px -12px ${design.accent_color}85`,
         }}
       >
+        <span className="relative z-10">{design.hero_cta_text || 'Explore Full Menu'}</span>
+        <ArrowDown className="relative z-10 h-4 w-4 shrink-0" />
+        <span className="pointer-events-none absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/30 to-transparent transition-transform duration-700 group-hover:translate-x-full" />
+      </motion.button>
 
-        {/* DEPTH LIGHT */}
-
-        <div
-          className="absolute left-1/2 top-[15%] -translate-x-1/2 w-[650px] h-[650px] rounded-full blur-[150px] pointer-events-none nova-pulse"
+      {design.show_specials && discountedDishes.length > 0 && (
+        <motion.button
+          whileHover={{ y: -2 }}
+          whileTap={{ scale: 0.97 }}
+          type="button"
+          onClick={() =>
+            document
+              .getElementById('specials-anchor')
+              ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          }
+          className="inline-flex items-center gap-2 rounded-xl border px-4 py-3.5 text-xs font-black whitespace-nowrap backdrop-blur-md transition hover:opacity-90"
           style={{
-            background:
-              `${theme.public_accent}18`,
+            borderColor: heroGlassBorder,
+            background: heroGlassBg,
+            color: heroContrast,
           }}
-        />
-
-        <div
-          className="absolute -right-[180px] top-[30%] w-[450px] h-[450px] rounded-full blur-[130px] pointer-events-none nova-float-slow"
-          style={{
-            background:
-              `${theme.public_accent_soft}12`,
-          }}
-        />
-
-        {/* TECH GRID */}
-
-        <div
-          className="absolute inset-0 pointer-events-none opacity-[0.035]"
-          style={{
-            backgroundImage:
-              `linear-gradient(${theme.public_text} 1px, transparent 1px), linear-gradient(90deg, ${theme.public_text} 1px, transparent 1px)`,
-            backgroundSize:
-              '70px 70px',
-            animation:
-              'novaGridMove 25s linear infinite',
-          }}
-        />
-
-        {/* SCAN LINE */}
-
-        <div className="absolute inset-x-0 top-0 h-full pointer-events-none overflow-hidden opacity-30">
-          <div
-            className="nova-scan absolute left-0 right-0 h-px"
-            style={{
-              background:
-                `linear-gradient(90deg, transparent, ${theme.public_accent}, transparent)`,
-              boxShadow:
-                `0 0 30px ${theme.public_accent}`,
-            }}
-          />
-        </div>
-
-        {/* ORBITAL AR RINGS */}
-
-        <div className="absolute left-1/2 top-[42%] -translate-x-1/2 -translate-y-1/2 pointer-events-none">
-
-          <div
-            className="nova-orbit w-[280px] h-[280px] sm:w-[390px] sm:h-[390px] rounded-full border"
-            style={{
-              borderColor:
-                `${theme.public_accent}18`,
-              transform:
-                'rotateX(65deg)',
-            }}
-          />
-
-          <div
-            className="absolute inset-[12%] nova-orbit rounded-full border"
-            style={{
-              borderColor:
-                `${theme.public_accent_soft}14`,
-              transform:
-                'rotateX(65deg) rotateZ(25deg)',
-              animationDuration:
-                '25s',
-              animationDirection:
-                'reverse',
-            }}
-          />
-
-          <div
-            className="absolute inset-[26%] rounded-full border nova-pulse"
-            style={{
-              borderColor:
-                `${theme.public_accent}20`,
-            }}
-          />
-
-        </div>
-
-        {/* FLOATING AR MARKERS */}
-
-        <div
-          className="absolute top-[27%] left-[8%] hidden sm:flex items-center gap-2 nova-float"
         >
-          <ScanLine
-            size={13}
+          <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: design.accent_color }} />
+          <span>Specials</span>
+        </motion.button>
+      )}
+    </motion.div>
+  );
+
+  const renderHeroElement = (elementId: HeroElementId, centered: boolean) => {
+    switch (elementId) {
+      case 'logo': {
+        if (!design.show_logo) return null;
+        return (
+          <motion.div
+            key="hero-el-logo"
+            initial={isSubtle ? false : { opacity: 0, scale: 0.88 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ type: 'spring', stiffness: 280, damping: 22 }}
+            className="mb-3"
+          >
+            {renderHeroLogo()}
+          </motion.div>
+        );
+      }
+
+      case 'badge': {
+        if (!design.hero_badge_text.trim()) return null;
+        return (
+          <motion.span
+            key="hero-el-badge"
+            initial={isSubtle ? false : { opacity: 0, y: 12, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.4 }}
+            className="mt-2 inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[10px] font-black uppercase tracking-[0.2em] shadow-lg"
             style={{
-              color:
-                theme.public_accent,
-            }}
-          />
-          <span
-            className="text-[8px] uppercase tracking-[.3em]"
-            style={{
-              color:
-                `${theme.public_text}45`,
+              background: accentGradient,
+              color: buttonText,
             }}
           >
-            Spatial menu
-          </span>
-        </div>
+            {isLively ? (
+              <motion.span
+                animate={{ scale: [1, 1.35, 1], opacity: [0.85, 1, 0.85] }}
+                transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
+                className="h-1.5 w-1.5 rounded-full bg-current shrink-0"
+              />
+            ) : (
+              <Sparkles className="h-3 w-3 shrink-0" />
+            )}
+            <span>{design.hero_badge_text}</span>
+          </motion.span>
+        );
+      }
 
-        <div
-          className="absolute top-[34%] right-[8%] hidden sm:flex items-center gap-2 nova-float-slow"
-        >
-          <span
-            className="text-[8px] uppercase tracking-[.3em]"
+      case 'headline':
+        return (
+          <motion.h1
+            key="hero-el-headline"
+            initial={isSubtle ? false : { opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.55, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
+            className={`mt-3 max-w-3xl text-4xl sm:text-5xl lg:text-[62px] tracking-tight leading-[1.01] ${headingWeightClass}`}
             style={{
-              color:
-                `${theme.public_text}45`,
+              fontFamily: headingFont,
+              color: heroContrast,
             }}
           >
-            Live interface
-          </span>
-          <span
-            className="w-1.5 h-1.5 rounded-full"
+            {restaurant.name}
+          </motion.h1>
+        );
+
+      case 'description': {
+        const text =
+          design.show_description && restaurant.description
+            ? restaurant.description
+            : design.hero_tagline;
+        if (!text?.trim()) return null;
+        return (
+          <motion.p
+            key="hero-el-description"
+            initial={isSubtle ? false : { opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.5, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
+            className="mt-4 max-w-xl text-sm sm:text-base leading-relaxed whitespace-pre-line"
+            style={{ color: heroMutedColor }}
+          >
+            {text}
+          </motion.p>
+        );
+      }
+
+      case 'address': {
+        if (!design.show_address || !restaurant.address) return null;
+        return (
+          <motion.a
+            key="hero-el-address"
+            initial={isSubtle ? false : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, delay: 0.16 }}
+            whileHover={isSubtle ? undefined : { x: 2 }}
+            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+              restaurant.address
+            )}`}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold hover:underline"
+            style={{ color: heroMutedColor }}
+          >
+            <MapPin className="h-3.5 w-3.5 shrink-0" style={{ color: design.accent_color }} />
+            <span>{restaurant.address}</span>
+            <ArrowUpRight className="h-3 w-3 shrink-0 opacity-65" />
+          </motion.a>
+        );
+      }
+
+      case 'contacts':
+        return (
+          <div key="hero-el-contacts" className="w-full">
+            {renderContactLinks(centered)}
+          </div>
+        );
+
+      case 'ctas':
+        return (
+          <div key="hero-el-ctas" className="w-full">
+            {renderHeroCtas(centered)}
+          </div>
+        );
+
+      case 'stats': {
+        if (!design.show_stats) return null;
+        return (
+          <motion.div
+            key="hero-el-stats"
+            initial={isSubtle ? false : { opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, delay: 0.28 }}
+            className={`mt-6 grid grid-cols-3 gap-3 sm:gap-5 rounded-2xl border px-5 py-3.5 backdrop-blur-md ${
+              centered ? 'mx-auto max-w-md w-full' : 'max-w-md w-full'
+            }`}
             style={{
-              background:
-                theme.public_accent,
-              boxShadow:
-                `0 0 12px ${theme.public_accent}`,
-            }}
-          />
-        </div>
-
-        {/* HEADER */}
-
-        <div className="relative z-10 max-w-7xl mx-auto px-5 sm:px-8">
-
-          <div
-            className="flex items-center justify-between py-5 border-b"
-            style={{
-              borderColor: `${theme.public_border}60`,
+              borderColor: heroGlassBorder,
+              background: heroGlassBg,
+              color: heroContrast,
             }}
           >
+            <div>
+              <p className="text-lg sm:text-xl font-black tabular-nums" style={{ color: design.accent_color }}>
+                {branchFilteredItems.length}
+              </p>
+              <p className="text-[10px] font-bold uppercase tracking-wider opacity-70">Dishes</p>
+            </div>
+            <div>
+              <p className="text-lg sm:text-xl font-black tabular-nums" style={{ color: design.accent_color }}>
+                {visibleCategoryCount}
+              </p>
+              <p className="text-[10px] font-bold uppercase tracking-wider opacity-70">Sections</p>
+            </div>
+            <div>
+              <p className="text-lg sm:text-xl font-black tabular-nums" style={{ color: design.accent_color }}>
+                {discountedDishes.length}
+              </p>
+              <p className="text-[10px] font-bold uppercase tracking-wider opacity-70">Specials</p>
+            </div>
+          </motion.div>
+        );
+      }
 
-            {/* PARTNER BRAND */}
+      default:
+        return null;
+    }
+  };
 
-            <div className="flex items-center gap-3">
+  const renderSection = (sectionId: PublicMenuSectionId) => {
+    switch (sectionId) {
+      case 'hero': {
+        const alignClasses =
+          design.hero_alignment === 'center'
+            ? 'items-center text-center'
+            : design.hero_alignment === 'left'
+            ? 'items-start text-left'
+            : design.layout_mode === 'magazine-stack'
+            ? 'items-center text-center'
+            : 'items-center lg:items-start text-center lg:text-left';
 
-              <div
-                className="relative w-9 h-9 rounded-full overflow-hidden flex items-center justify-center"
-                style={{
-                  boxShadow: `0 0 18px ${theme.public_accent}30`,
-                }}
+        return (
+          <section
+            key="section-hero"
+            className="relative overflow-hidden border-b"
+            style={{
+              background: design.hero_bg_color,
+              borderColor: `${design.accent_color}30`,
+            }}
+          >
+            {/* Optional Custom Cover Backdrop + Parallax */}
+            {hasHeroCover && (
+              <motion.div
+                style={isCinematic ? { scale: heroCoverScale } : undefined}
+                className="pointer-events-none absolute inset-0 overflow-hidden will-change-transform"
               >
                 <img
-                  src="/partnerlogo-icon.png"
-                  alt="Partner"
+                  src={design.cover_image_url!}
+                  alt={`${restaurant.name} cover`}
+                  referrerPolicy="no-referrer"
+                  onError={() =>
+                    setBrokenImages((prev) => ({
+                      ...prev,
+                      'hero-cover': true,
+                    }))
+                  }
                   className="h-full w-full object-cover"
                 />
-
-                <span
-                  className="absolute -right-0.5 -top-0.5 w-1.5 h-1.5 rounded-full"
+                <div
+                  className="absolute inset-0"
                   style={{
-                    background: theme.public_accent,
-                    boxShadow: `0 0 8px ${theme.public_accent}`,
+                    background: `linear-gradient(180deg, rgba(8,10,16,${Math.max(
+                      0.35,
+                      (design.cover_overlay_opacity - 12) / 100
+                    )}) 0%, rgba(8,10,16,${design.cover_overlay_opacity / 100}) 55%, rgba(8,10,16,${Math.min(
+                      0.96,
+                      (design.cover_overlay_opacity + 22) / 100
+                    )}) 100%)`,
                   }}
                 />
-              </div>
+              </motion.div>
+            )}
 
-
-              <div className="leading-none">
-
-                <p
-                  className="text-[10px] font-black tracking-[.35em]"
-                  style={{
-                    color: theme.public_accent,
-                    textShadow: `
-                      0 0 8px ${theme.public_accent}45,
-                      0 1px 2px rgba(0,0,0,0.35)
-                    `,
-                  }}
-                >
-                  Partner
-                </p>
-
-                <p
-                  className="text-[8px] uppercase tracking-[.22em] mt-1 font-medium"
-                  style={{
-                    color:
-                      `${theme.public_text}68`,
-                  }}
-                >
-                  Digital Menu
-                </p>
-
-              </div>
-
-            </div>
-
-
-            {/* ONLINE STATUS */}
-
-            <div
-              className="hidden sm:flex items-center gap-2 px-3.5 py-2 border rounded-full"
-              style={{
-                borderColor:
-                  `${theme.public_accent}45`,
-                background:
-                  `${theme.public_surface}90`,
-                boxShadow:
-                  `0 8px 30px ${theme.public_accent}08`,
-              }}
-            >
-
-              <span
-                className="w-1.5 h-1.5 rounded-full animate-pulse"
-                style={{
-                  background:
-                    theme.public_accent,
-                  boxShadow:
-                    `0 0 8px ${theme.public_accent}`,
-                }}
-              />
-
-              <span
-                className="text-[8px] uppercase tracking-[.28em] font-bold"
-                style={{
-                  color:
-                    theme.public_text,
-                }}
-              >
-                Menu Online
-              </span>
-
-            </div>
-
-          </div>
-
-        </div>
-        {/* HERO CONTENT */}
-
-        <div
-          className={`relative z-10 min-h-[calc(92svh-70px)] flex flex-col items-center justify-center text-center transition-all duration-1000 ${
-            heroReady
-              ? "opacity-100 translate-y-0"
-              : "opacity-0 translate-y-8"
-          }`}
-        >
-
-          {/* AR LABEL */}
-
-          <div className="flex items-center gap-3 mb-8">
-
-            <div
-              className="w-8 sm:w-14 h-px"
-              style={{
-                background: theme.public_accent,
-              }}
-            />
-
-            <div
-              className="flex items-center gap-2 px-3 py-1.5 rounded-full border"
-              style={{
-                borderColor: `${theme.public_accent}45`,
-                background: `${theme.public_surface}80`,
-                boxShadow: `0 8px 30px ${theme.public_accent}08`,
-              }}
-            >
-
-              <Sparkles
-                size={11}
-                style={{
-                  color: theme.public_accent,
-                }}
-              />
-
-              <span
-                className="text-[8px] uppercase tracking-[.35em] font-semibold"
-                style={{
-                  color: theme.public_accent,
-                }}
-              >
-                Welcome
-              </span>
-
-            </div>
-
-            <div
-              className="w-8 sm:w-14 h-px"
-              style={{
-                background: theme.public_accent,
-              }}
-            />
-
-          </div>
-
-
-          {/* LOGO */}
-
-          <div className="relative mb-8">
-
-            <div
-              className="absolute inset-[-35px] rounded-full blur-3xl nova-pulse"
-              style={{
-                background: `${theme.public_accent}16`,
-              }}
-            />
-
-            <div
-              className="absolute inset-[-18px] rounded-full border nova-orbit"
-              style={{
-                borderColor: `${theme.public_accent}30`,
-                borderTopColor: theme.public_accent,
-              }}
-            />
-
-            <div
-              className="absolute inset-[-10px] rounded-full border"
-              style={{
-                borderColor: `${theme.public_border}70`,
-              }}
-            />
-
-            <div
-              className="relative w-28 h-28 sm:w-36 sm:h-36 rounded-full overflow-hidden border-2 p-1.5"
-              style={{
-                background: theme.public_surface,
-                borderColor: `${theme.public_accent}75`,
-                boxShadow: `0 30px 100px ${theme.public_accent}18`,
-              }}
-            >
-
-              <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center">
-
-                {restaurant.logo_url ? (
-
-                  <img
-                    src={restaurant.logo_url}
-                    alt={restaurant.name}
-                    className="w-full h-full object-cover"
+            {/* Dual-Gradient Animated Aura Orbs */}
+            <div className="pointer-events-none absolute inset-0 overflow-hidden">
+              {isLively ? (
+                <>
+                  <motion.div
+                    animate={{
+                      x: [0, 46, -26, 0],
+                      y: [0, -30, 24, 0],
+                      scale: [1, 1.08, 0.96, 1],
+                    }}
+                    transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }}
+                    className="absolute -top-36 left-1/5 h-[440px] w-[600px] rounded-full blur-[125px] opacity-40 will-change-transform"
+                    style={{ background: design.accent_color }}
                   />
+                  <motion.div
+                    animate={{
+                      x: [0, -38, 28, 0],
+                      y: [0, 30, -24, 0],
+                      scale: [1, 0.94, 1.07, 1],
+                    }}
+                    transition={{ duration: 18, repeat: Infinity, ease: 'easeInOut' }}
+                    className="absolute -bottom-40 right-1/6 h-[380px] w-[520px] rounded-full blur-[135px] opacity-35 will-change-transform"
+                    style={{ background: design.secondary_accent_color }}
+                  />
+                </>
+              ) : (
+                <div
+                  className="absolute inset-0 opacity-30"
+                  style={{
+                    background: `radial-gradient(circle at 20% 15%, ${design.accent_color}55, transparent 48%), radial-gradient(circle at 82% 85%, ${design.secondary_accent_color}45, transparent 48%)`,
+                  }}
+                />
+              )}
+            </div>
 
-                ) : (
+            <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-8">
+              {/* Compact Top Navigation Header */}
+              <header
+                className="flex items-center justify-between gap-3 py-4 border-b"
+                style={{ borderColor: heroGlassBorder }}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div
+                    className="h-8 w-8 rounded-xl overflow-hidden border shrink-0 shadow-sm"
+                    style={{ borderColor: `${design.accent_color}65` }}
+                  >
+                    <img
+                      src="/partnerlogo-icon.png"
+                      alt="Partner"
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                  <div className="leading-tight min-w-0">
+                    <p
+                      className="text-xs font-black tracking-[0.18em] uppercase truncate"
+                      style={{ color: heroContrast }}
+                    >
+                      {restaurant.name}
+                    </p>
+                    <p className="text-[10px] font-medium truncate" style={{ color: heroMutedColor }}>
+                      {activeBranch ? `${activeBranch.name} · Digital Menu` : 'Digital Dining Menu'}
+                    </p>
+                  </div>
+                </div>
 
-                  <span
-                    className="font-serif text-6xl"
+                <div className="flex items-center gap-2 shrink-0">
+                  {branches.length > 1 && activeBranch && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        document
+                          .getElementById('branch-selector-anchor')
+                          ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      }}
+                      className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold whitespace-nowrap backdrop-blur-md transition hover:opacity-90"
+                      style={{
+                        background: heroGlassBg,
+                        borderColor: heroGlassBorder,
+                        color: heroContrast,
+                      }}
+                    >
+                      <Store className="h-3.5 w-3.5 shrink-0" style={{ color: design.accent_color }} />
+                      <span>{activeBranch.name}</span>
+                    </button>
+                  )}
+
+                  {activeCart.length > 0 && (
+                    <motion.button
+                      key={`hero-cart-${totalItems}`}
+                      initial={{ scale: 0.9 }}
+                      animate={{ scale: 1 }}
+                      transition={{ type: 'spring', stiffness: 450, damping: 20 }}
+                      type="button"
+                      onClick={() => setShowOrderPopup(true)}
+                      className="inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-black whitespace-nowrap shadow-lg"
+                      style={{
+                        background: accentGradient,
+                        color: buttonText,
+                      }}
+                    >
+                      <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
+                      <span className="tabular-nums">
+                        {totalItems} · {restaurant.currency}
+                        {formatPrice(totalPrice)}
+                      </span>
+                    </motion.button>
+                  )}
+                </div>
+              </header>
+
+              {/* HERO BODY DRIVEN BY `design.layout_mode` + `design.hero_elements_order` */}
+              {design.layout_mode === 'magazine-stack' ? (
+                <div className="py-12 sm:py-16 lg:py-20 max-w-4xl mx-auto">
+                  <motion.div
+                    style={isCinematic ? { y: heroTextY } : undefined}
+                    className={`flex flex-col will-change-transform ${alignClasses}`}
+                  >
+                    {design.hero_elements_order.map((el) =>
+                      renderHeroElement(el, heroResolvedCentered)
+                    )}
+
+                    {heroVisualDishes.length > 0 && (
+                      <div className="mt-10 grid grid-cols-1 sm:grid-cols-3 gap-3.5 w-full">
+                        {heroVisualDishes.map((dish, idx) => (
+                          <motion.button
+                            key={dish.id}
+                            type="button"
+                            onClick={() => scrollToDish(dish.id)}
+                            initial={isSubtle ? false : { opacity: 0, y: 20 }}
+                            animate={
+                              isLively
+                                ? { opacity: 1, y: [0, idx % 2 === 0 ? -5 : 5, 0] }
+                                : { opacity: 1, y: 0 }
+                            }
+                            transition={
+                              isLively
+                                ? {
+                                    opacity: { duration: 0.45, delay: 0.1 + idx * 0.08 },
+                                    y: {
+                                      duration: 4.8 + idx * 0.9,
+                                      repeat: Infinity,
+                                      ease: 'easeInOut',
+                                    },
+                                  }
+                                : { duration: 0.45, delay: 0.1 + idx * 0.08 }
+                            }
+                            whileHover={{ y: -6, scale: 1.02 }}
+                            className="group relative aspect-[4/3] overflow-hidden rounded-2xl border text-left shadow-2xl"
+                            style={{
+                              borderColor: `${design.accent_color}45`,
+                              background: design.surface_color,
+                            }}
+                          >
+                            <img
+                              src={dish.image_url!}
+                              alt={dish.name}
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setBrokenImages((prev) => ({
+                                  ...prev,
+                                  [dish.id]: true,
+                                }))
+                              }
+                              className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-108"
+                            />
+                            <div
+                              className="absolute inset-0"
+                              style={{
+                                background:
+                                  'linear-gradient(180deg, transparent 30%, rgba(10,12,20,0.9) 100%)',
+                              }}
+                            />
+                            <div className="absolute inset-x-0 bottom-0 p-3.5 text-white">
+                              <p className="text-sm font-black line-clamp-1">{dish.name}</p>
+                              <p className="text-xs font-black tabular-nums" style={{ color: design.accent_color }}>
+                                {restaurant.currency}
+                                {formatPrice(getDiscountedPrice(dish, getActiveSizeForItem(dish)))}
+                              </p>
+                            </div>
+                          </motion.button>
+                        ))}
+                      </div>
+                    )}
+                  </motion.div>
+                </div>
+              ) : design.layout_mode === 'full-bleed-cover' ? (
+                <div className="py-14 sm:py-20 lg:py-24">
+                  <motion.div
+                    style={isCinematic ? { y: heroTextY } : undefined}
+                    className={`max-w-3xl flex flex-col will-change-transform ${
+                      design.hero_alignment === 'center'
+                        ? 'mx-auto items-center text-center'
+                        : 'items-start text-left'
+                    }`}
+                  >
+                    {design.hero_elements_order.map((el) =>
+                      renderHeroElement(el, heroResolvedCentered)
+                    )}
+                  </motion.div>
+                </div>
+              ) : (
+                /* EDITORIAL SPLIT WITH FLOATING SIGNATURE COLLAGE */
+                <div className="py-10 sm:py-14 lg:py-16 grid grid-cols-1 lg:grid-cols-[1.12fr_0.88fr] items-center gap-10 lg:gap-12">
+                  <motion.div
+                    style={isCinematic ? { y: heroTextY } : undefined}
+                    className={`flex flex-col will-change-transform ${alignClasses}`}
+                  >
+                    {design.hero_elements_order.map((el) =>
+                      renderHeroElement(el, heroResolvedCentered)
+                    )}
+                  </motion.div>
+
+                  <motion.div
+                    style={isCinematic ? { y: heroArtY } : undefined}
+                    initial={isSubtle ? false : { opacity: 0, y: 24, scale: 0.97 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={{ duration: 0.65, delay: 0.14, ease: [0.22, 1, 0.36, 1] }}
+                    className="relative will-change-transform"
+                  >
+                    {heroVisualDishes.length > 0 ? (
+                      <div className="grid grid-cols-2 gap-3 sm:gap-4">
+                        {heroVisualDishes[0] && (
+                          <motion.button
+                            type="button"
+                            onClick={() => scrollToDish(heroVisualDishes[0].id)}
+                            animate={isLively ? { y: [0, -5, 0] } : undefined}
+                            transition={{ duration: 6.2, repeat: Infinity, ease: 'easeInOut' }}
+                            whileHover={{ y: -7, scale: 1.02 }}
+                            className={`group relative overflow-hidden border text-left shadow-2xl ${
+                              heroVisualDishes.length === 1
+                                ? 'col-span-2 aspect-[16/10]'
+                                : heroVisualDishes.length === 2
+                                ? 'aspect-[4/5]'
+                                : 'row-span-2 aspect-[4/5] sm:aspect-auto sm:h-full'
+                            }`}
+                            style={{
+                              borderRadius: cardRadius,
+                              borderColor: `${design.accent_color}48`,
+                              background: design.surface_color,
+                            }}
+                          >
+                            <img
+                              src={heroVisualDishes[0].image_url!}
+                              alt={heroVisualDishes[0].name}
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setBrokenImages((prev) => ({
+                                  ...prev,
+                                  [heroVisualDishes[0].id]: true,
+                                }))
+                              }
+                              className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-108"
+                            />
+                            <div
+                              className="absolute inset-0"
+                              style={{
+                                background:
+                                  'linear-gradient(180deg, transparent 35%, rgba(10,14,24,0.90) 100%)',
+                              }}
+                            />
+                            <div className="absolute inset-x-0 bottom-0 p-4 text-white">
+                              <p className="text-[10px] font-black uppercase tracking-[0.18em] text-white/75">
+                                Signature Dish
+                              </p>
+                              <p
+                                className="mt-0.5 text-base sm:text-lg font-black leading-tight line-clamp-1"
+                                style={{ fontFamily: headingFont }}
+                              >
+                                {heroVisualDishes[0].name}
+                              </p>
+                              <p
+                                className="mt-1 text-xs font-black tabular-nums"
+                                style={{ color: design.accent_color }}
+                              >
+                                {restaurant.currency}
+                                {formatPrice(
+                                  getDiscountedPrice(
+                                    heroVisualDishes[0],
+                                    getActiveSizeForItem(heroVisualDishes[0])
+                                  )
+                                )}
+                              </p>
+                            </div>
+                          </motion.button>
+                        )}
+
+                        {heroVisualDishes.slice(1, 3).map((dish, idx) => (
+                          <motion.button
+                            key={dish.id}
+                            type="button"
+                            onClick={() => scrollToDish(dish.id)}
+                            animate={
+                              isLively
+                                ? { y: idx === 0 ? [0, -7, 0] : [0, 7, 0] }
+                                : undefined
+                            }
+                            transition={{
+                              duration: 5.2 + idx * 1.1,
+                              repeat: Infinity,
+                              ease: 'easeInOut',
+                            }}
+                            whileHover={{ scale: 1.04 }}
+                            className={`group relative overflow-hidden border text-left shadow-xl will-change-transform ${
+                              heroVisualDishes.length === 2 ? 'aspect-[4/5]' : 'aspect-[4/3]'
+                            }`}
+                            style={{
+                              borderRadius: cardRadius,
+                              borderColor: `${design.accent_color}38`,
+                              background: design.surface_color,
+                            }}
+                          >
+                            <img
+                              src={dish.image_url!}
+                              alt={dish.name}
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setBrokenImages((prev) => ({
+                                  ...prev,
+                                  [dish.id]: true,
+                                }))
+                              }
+                              className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-108"
+                            />
+                            <div
+                              className="absolute inset-0"
+                              style={{
+                                background:
+                                  'linear-gradient(180deg, transparent 32%, rgba(10,14,24,0.88) 100%)',
+                              }}
+                            />
+                            <div className="absolute inset-x-0 bottom-0 p-3.5 text-white">
+                              <p
+                                className="text-sm font-black leading-tight line-clamp-1"
+                                style={{ fontFamily: headingFont }}
+                              >
+                                {dish.name}
+                              </p>
+                              <p
+                                className="mt-0.5 text-xs font-black tabular-nums"
+                                style={{ color: design.accent_color }}
+                              >
+                                {restaurant.currency}
+                                {formatPrice(
+                                  getDiscountedPrice(dish, getActiveSizeForItem(dish))
+                                )}
+                              </p>
+                            </div>
+                          </motion.button>
+                        ))}
+                      </div>
+                    ) : (
+                      <motion.div
+                        animate={isLively ? { y: [0, -6, 0] } : undefined}
+                        transition={{ duration: 6, repeat: Infinity, ease: 'easeInOut' }}
+                        className="relative overflow-hidden border p-6 sm:p-8 shadow-2xl backdrop-blur-md"
+                        style={{
+                          borderRadius: cardRadius,
+                          background: heroGlassBg,
+                          borderColor: heroGlassBorder,
+                          color: heroContrast,
+                        }}
+                      >
+                        <div className="flex items-center gap-3 mb-5">
+                          <span
+                            className="flex h-11 w-11 items-center justify-center rounded-2xl"
+                            style={{
+                              background: accentGradient,
+                              color: buttonText,
+                            }}
+                          >
+                            <UtensilsCrossed className="h-5 w-5" />
+                          </span>
+                          <div>
+                            <p
+                              className="text-[10px] font-black uppercase tracking-[0.2em]"
+                              style={{ color: design.accent_color }}
+                            >
+                              Fresh From Kitchen
+                            </p>
+                            <h2
+                              className="text-lg font-black"
+                              style={{ fontFamily: headingFont }}
+                            >
+                              Crafted to Order
+                            </h2>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                          <div
+                            className="rounded-2xl border p-4"
+                            style={{ borderColor: heroGlassBorder }}
+                          >
+                            <p className="text-[11px] font-bold opacity-70">Available Dishes</p>
+                            <p
+                              className="mt-1 text-2xl font-black tabular-nums"
+                              style={{ color: design.accent_color }}
+                            >
+                              {branchFilteredItems.length}
+                            </p>
+                          </div>
+
+                          <div
+                            className="rounded-2xl border p-4"
+                            style={{ borderColor: heroGlassBorder }}
+                          >
+                            <p className="text-[11px] font-bold opacity-70">Ordering</p>
+                            <p className="mt-1 text-sm font-black leading-snug">
+                              {availableOrderingOptions.includes('dine_in') &&
+                              availableOrderingOptions.includes('delivery')
+                                ? 'Dine-in & Delivery'
+                                : availableOrderingOptions.includes('delivery')
+                                ? 'Delivery'
+                                : 'Dine-in'}
+                            </p>
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </motion.div>
+                </div>
+              )}
+            </div>
+          </section>
+        );
+      }
+
+      case 'categories_nav':
+        return (
+          <div
+            key="section-categories-nav"
+            className="sticky top-0 z-30 border-b backdrop-blur-xl"
+            style={{
+              background: `${design.bg_color}EB`,
+              borderColor: design.border_color,
+            }}
+          >
+            <div className="max-w-7xl mx-auto px-4 sm:px-8">
+              <div className="flex items-center gap-2 py-2.5">
+                <div className="flex-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+                  <button
+                    type="button"
+                    onClick={() => scrollToCategory('all')}
+                    className="relative shrink-0 rounded-xl px-3.5 py-2 text-xs font-black whitespace-nowrap transition-colors"
                     style={{
-                      color: theme.public_accent,
+                      color:
+                        selectedCategory === 'all'
+                          ? buttonText
+                          : design.text_color,
                     }}
                   >
-                    {restaurant.name
-                      .charAt(0)
-                      .toUpperCase()}
-                  </span>
-
-                )}
-
-              </div>
-
-            </div>
-
-          </div>
-
-
-         {/* RESTAURANT NAME */}
-
-<h1
-  className="font-serif text-4xl sm:text-5xl md:text-6xl lg:text-7xl leading-[.95] tracking-[-.035em] max-w-5xl"
-  style={{
-    color: heroTextColor,
-    textShadow:
-      heroTextColor === "#FFFFFF"
-        ? `0 0 40px ${theme.public_accent}18`
-        : "0 2px 18px rgba(0,0,0,0.08)",
-  }}
->
-  {restaurant.name}
-</h1>
-
-
-{/* DECORATIVE DIVIDER */}
-
-<div className="flex items-center justify-center gap-3 mt-6">
-
-  <span
-    className="w-12 h-px"
-    style={{
-      background:
-        `${theme.public_accent}80`,
-    }}
-  />
-
-  <span
-    className="w-1.5 h-1.5 rotate-45"
-    style={{
-      background:
-        theme.public_accent,
-      boxShadow:
-        `0 0 10px ${theme.public_accent}`,
-    }}
-  />
-
-  <span
-    className="w-12 h-px"
-    style={{
-      background:
-        `${theme.public_accent}80`,
-    }}
-  />
-
-</div>
-
-
-{/* DESCRIPTION */}
-
-{restaurant.description && (
-
-  <p
-    className="max-w-xl mt-6 text-sm sm:text-base leading-relaxed whitespace-pre-line"
-    style={{
-      color:
-        heroTextColor === "#FFFFFF"
-          ? "rgba(255,255,255,0.78)"
-          : "rgba(23,26,36,0.78)",
-    }}
-  >
-    {restaurant.description}
-  </p>
-
-)}
-
-
-{/* LOCATION */}
-
-{restaurant.address && (
-
-  <a
-    href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-      restaurant.address
-    )}`}
-    target="_blank"
-    rel="noreferrer"
-    className="mt-5 inline-flex items-center gap-2 transition-all hover:opacity-80"
-  >
-
-    <MapPin
-      size={13}
-      style={{
-        color:
-          theme.public_accent,
-      }}
-    />
-
-    <span
-      className="text-[9px] uppercase tracking-[.2em] font-medium"
-      style={{
-        color:
-          heroTextColor === "#FFFFFF"
-            ? "rgba(255,255,255,0.72)"
-            : "rgba(23,26,36,0.72)",
-      }}
-    >
-      {restaurant.address}
-    </span>
-
-  </a>
-
-)}
-
-
-{/* CONTACT BUTTONS */}
-
-<div className="flex flex-wrap justify-center gap-2.5 mt-7">
-
-  {/* PHONE */}
-
-  {restaurant.email && (
-    <a
-      href={`mailto:${restaurant.email}`}
-      className="flex items-center gap-2 px-3.5 py-2.5 rounded-full border backdrop-blur-md transition-all hover:-translate-y-1"
-      style={{
-        borderColor: heroTextColor === "#FFFFFF" ? "rgba(255,255,255,0.22)" : "rgba(23,26,36,0.20)",
-        background: heroTextColor === "#FFFFFF" ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.45)",
-        color: heroTextColor,
-      }}
-    >
-      <Mail size={12} style={{ color: theme.public_accent }} />
-      <span className="text-[8px] uppercase tracking-[.18em] font-semibold" style={{ color: heroTextColor }}>
-        Email
-      </span>
-    </a>
-  )}
-
-  {restaurant.phone_number && (
-
-    <a
-      href={`tel:${restaurant.phone_number}`}
-      className="flex items-center gap-2 px-3.5 py-2.5 rounded-full border backdrop-blur-md transition-all hover:-translate-y-1"
-      style={{
-        borderColor:
-          heroTextColor === "#FFFFFF"
-            ? "rgba(255,255,255,0.22)"
-            : "rgba(23,26,36,0.20)",
-        background:
-          heroTextColor === "#FFFFFF"
-            ? "rgba(255,255,255,0.07)"
-            : "rgba(255,255,255,0.45)",
-        color:
-          heroTextColor,
-      }}
-    >
-
-      <Phone
-        size={12}
-        style={{
-          color:
-            theme.public_accent,
-        }}
-      />
-
-      <span
-        className="text-[8px] uppercase tracking-[.18em] font-semibold"
-        style={{
-          color:
-            heroTextColor,
-        }}
-      >
-        Call
-      </span>
-
-    </a>
-
-  )}
-
-
-  {/* MOBILE */}
-
-  {restaurant.mobile_number && (
-
-    <a
-      href={`tel:${restaurant.mobile_number}`}
-      className="flex items-center gap-2 px-3.5 py-2.5 rounded-full border backdrop-blur-md transition-all hover:-translate-y-1"
-      style={{
-        borderColor:
-          heroTextColor === "#FFFFFF"
-            ? "rgba(255,255,255,0.22)"
-            : "rgba(23,26,36,0.20)",
-        background:
-          heroTextColor === "#FFFFFF"
-            ? "rgba(255,255,255,0.07)"
-            : "rgba(255,255,255,0.45)",
-        color:
-          heroTextColor,
-      }}
-    >
-
-      <Smartphone
-        size={12}
-        style={{
-          color:
-            theme.public_accent,
-        }}
-      />
-
-      <span
-        className="text-[8px] uppercase tracking-[.18em] font-semibold"
-        style={{
-          color:
-            heroTextColor,
-        }}
-      >
-        Mobile
-      </span>
-
-    </a>
-
-  )}
-
-
-  {/* WHATSAPP */}
-
-  {restaurant.whatsapp_number && (
-
-    <a
-      href={`https://wa.me/${restaurant.whatsapp_number.replace(
-        /[^0-9]/g,
-        ""
-      )}`}
-      target="_blank"
-      rel="noreferrer"
-      className="flex items-center gap-2 px-4 py-2.5 rounded-full border transition-all hover:-translate-y-1"
-      style={{
-        borderColor:
-          `${theme.public_accent}70`,
-        background:
-          `${theme.public_accent}18`,
-        color:
-          heroTextColor,
-        boxShadow:
-          `0 8px 35px ${theme.public_accent}12`,
-      }}
-    >
-
-      <MessageCircle
-        size={12}
-        style={{
-          color:
-            theme.public_accent,
-        }}
-      />
-
-      <span
-        className="text-[8px] uppercase tracking-[.18em] font-bold"
-        style={{
-          color:
-            heroTextColor,
-        }}
-      >
-        WhatsApp
-      </span>
-
-    </a>
-
-  )}
-
-
-  {/* WEBSITE */}
-
-  {restaurant.website_url && (
-
-    <a
-      href={
-        restaurant.website_url.startsWith("http")
-          ? restaurant.website_url
-          : `https://${restaurant.website_url}`
-      }
-      target="_blank"
-      rel="noreferrer"
-      className="flex items-center gap-2 px-3.5 py-2.5 rounded-full border backdrop-blur-md transition-all hover:-translate-y-1"
-      style={{
-        borderColor:
-          heroTextColor === "#FFFFFF"
-            ? "rgba(255,255,255,0.22)"
-            : "rgba(23,26,36,0.20)",
-        background:
-          heroTextColor === "#FFFFFF"
-            ? "rgba(255,255,255,0.07)"
-            : "rgba(255,255,255,0.45)",
-        color:
-          heroTextColor,
-      }}
-    >
-
-      <Globe
-        size={12}
-        style={{
-          color:
-            theme.public_accent,
-        }}
-      />
-
-      <span
-        className="text-[8px] uppercase tracking-[.18em] font-semibold"
-        style={{
-          color:
-            heroTextColor,
-        }}
-      >
-        Website
-      </span>
-
-    </a>
-
-  )}
-
-
-  {/* INSTAGRAM */}
-
-  {restaurant.instagram_url && (
-
-    <a
-      href={
-        restaurant.instagram_url.startsWith("http")
-          ? restaurant.instagram_url
-          : `https://${restaurant.instagram_url}`
-      }
-      target="_blank"
-      rel="noreferrer"
-      className="flex items-center gap-2 px-3.5 py-2.5 rounded-full border backdrop-blur-md transition-all hover:-translate-y-1"
-      style={{
-        borderColor:
-          heroTextColor === "#FFFFFF"
-            ? "rgba(255,255,255,0.22)"
-            : "rgba(23,26,36,0.20)",
-        background:
-          heroTextColor === "#FFFFFF"
-            ? "rgba(255,255,255,0.07)"
-            : "rgba(255,255,255,0.45)",
-        color:
-          heroTextColor,
-      }}
-    >
-
-      <span
-        className="text-[11px] font-bold"
-        style={{
-          color:
-            heroTextColor,
-        }}
-      >
-        @
-      </span>
-
-      <span
-        className="text-[8px] uppercase tracking-[.18em] font-semibold"
-        style={{
-          color:
-            heroTextColor,
-        }}
-      >
-        Instagram
-      </span>
-
-    </a>
-
-  )}
-
-
-  {/* FACEBOOK */}
-
-  {restaurant.facebook_url && (
-
-    <a
-      href={
-        restaurant.facebook_url.startsWith("http")
-          ? restaurant.facebook_url
-          : `https://${restaurant.facebook_url}`
-      }
-      target="_blank"
-      rel="noreferrer"
-      className="flex items-center gap-2 px-3.5 py-2.5 rounded-full border backdrop-blur-md transition-all hover:-translate-y-1"
-      style={{
-        borderColor:
-          heroTextColor === "#FFFFFF"
-            ? "rgba(255,255,255,0.22)"
-            : "rgba(23,26,36,0.20)",
-        background:
-          heroTextColor === "#FFFFFF"
-            ? "rgba(255,255,255,0.07)"
-            : "rgba(255,255,255,0.45)",
-        color:
-          heroTextColor,
-      }}
-    >
-
-      <span
-        className="text-[11px] font-bold"
-        style={{
-          color:
-            heroTextColor,
-        }}
-      >
-        f
-      </span>
-
-      <span
-        className="text-[8px] uppercase tracking-[.18em] font-semibold"
-        style={{
-          color:
-            heroTextColor,
-        }}
-      >
-        Facebook
-      </span>
-
-    </a>
-
-  )}
-
-
-  {/* X */}
-
-  {restaurant.twitter_url && (
-
-    <a
-      href={
-        restaurant.twitter_url.startsWith("http")
-          ? restaurant.twitter_url
-          : `https://${restaurant.twitter_url}`
-      }
-      target="_blank"
-      rel="noreferrer"
-      className="flex items-center gap-2 px-3.5 py-2.5 rounded-full border backdrop-blur-md transition-all hover:-translate-y-1"
-      style={{
-        borderColor:
-          heroTextColor === "#FFFFFF"
-            ? "rgba(255,255,255,0.22)"
-            : "rgba(23,26,36,0.20)",
-        background:
-          heroTextColor === "#FFFFFF"
-            ? "rgba(255,255,255,0.07)"
-            : "rgba(255,255,255,0.45)",
-        color:
-          heroTextColor,
-      }}
-    >
-
-      <span
-        className="text-[10px] font-bold"
-        style={{
-          color:
-            heroTextColor,
-        }}
-      >
-        𝕏
-      </span>
-
-      <span
-        className="text-[8px] uppercase tracking-[.18em] font-semibold"
-        style={{
-          color:
-            heroTextColor,
-        }}
-      >
-        X
-      </span>
-
-    </a>
-
-  )}
-
-</div>
-
-
-{/* START MENU */}
-
-<button
-  onClick={() =>
-    document
-      .getElementById("menu-interface")
-      ?.scrollIntoView({
-        behavior: "smooth",
-      })
-  }
-  className="group mt-10 flex flex-col items-center gap-3"
->
-
-  <span
-    className="text-[8px] uppercase tracking-[.4em] font-bold"
-    style={{
-      color:
-        heroTextColor === "#FFFFFF"
-          ? "rgba(255,255,255,0.72)"
-          : "rgba(23,26,36,0.72)",
-    }}
-  >
-    Enter Menu
-  </span>
-
-  <span
-    className="w-10 h-10 rounded-full border flex items-center justify-center transition-all group-hover:-translate-y-1"
-    style={{
-      borderColor:
-        `${theme.public_accent}65`,
-      color:
-        theme.public_accent,
-      background:
-        heroTextColor === "#FFFFFF"
-          ? "rgba(255,255,255,0.07)"
-          : "rgba(255,255,255,0.45)",
-      boxShadow:
-        `0 8px 30px ${theme.public_accent}10`,
-    }}
-  >
-    <ArrowDown size={15} />
-  </span>
-
-</button>
-
-        </div>
-
-        </section>
-
-
-        {/* ==================================================
-            MENU INTERFACE
-        ================================================== */}
-
-        <section
-          id="menu-interface"
-          className="relative"
-        >
-
-          {/* FIXED-DEPTH ATMOSPHERE */}
-
-          <div
-            className="fixed inset-0 pointer-events-none z-0"
-            style={{
-              background:
-                `radial-gradient(circle at 10% 20%, ${theme.public_accent}06, transparent 30%), radial-gradient(circle at 90% 70%, ${theme.public_accent_soft}05, transparent 30%)`,
-            }}
-          />
-
-        {/* ==================================================
-            CATEGORY COMMAND BAR
-        ================================================== */}
-
-        <div
-          className="sticky top-0 z-40 border-b backdrop-blur-2xl"
-          style={{
-            background:
-              `${theme.public_background}E8`,
-            borderColor:
-              `${theme.public_border}90`,
-          }}
-        >
-
-          <div className="max-w-7xl mx-auto px-4 sm:px-8">
-
-            <div className="flex items-center gap-4">
-
-              {/* MENU LABEL */}
-
-              <div className="hidden md:flex shrink-0 items-center gap-2 pr-3 border-r"
-                style={{
-                  borderColor:
-                    theme.public_border,
-                }}
-              >
-                <Zap
-                  size={13}
-                  style={{
-                    color:
-                      theme.public_accent,
-                  }}
-                />
-
-                <span
-                  className="text-[8px] uppercase tracking-[.3em] font-bold"
-                  style={{
-                    color:
-                      theme.public_text,
-                  }}
-                >
-                  Menu
-                </span>
-              </div>
-
-              <div className="flex-1 flex gap-2 overflow-x-auto py-3 nova-hide-scrollbar">
-
-                <button
-                  onClick={() =>
-                    scrollToCategory(
-                      'all'
-                    )
-                  }
-                  className="shrink-0 px-4 py-2.5 rounded-full border text-[9px] uppercase tracking-[.18em] font-bold transition-all"
-                  style={
-                    selectedCategory ===
-                    'all'
-                      ? {
-                          borderColor:
-                            theme.public_accent,
-                          background:
-                            `${theme.public_accent}16`,
-                          color:
-                            theme.public_accent,
-                          boxShadow:
-                            `0 0 25px ${theme.public_accent}10`,
-                        }
-                      : {
-                          borderColor:
-                            `${theme.public_border}80`,
-                          background:
-                            `${theme.public_surface}30`,
-                          color:
-                            `${theme.public_text}65`,
-                        }
-                  }
-                >
-                  All
-                </button>
-
-                {categories.map(
-                  (
-                    category,
-                    index
-                  ) => (
-                    <button
-                      key={
-                        category.id
-                      }
-                      onClick={() =>
-                        scrollToCategory(
-                          category.id
-                        )
-                      }
-                      className="shrink-0 flex items-center gap-2 px-4 py-2.5 rounded-full border text-[9px] uppercase tracking-[.18em] font-bold transition-all"
-                      style={
-                        selectedCategory ===
-                        category.id
-                          ? {
-                              borderColor:
-                                theme.public_accent,
-                              background:
-                                `${theme.public_accent}16`,
-                              color:
-                                theme.public_accent,
-                            }
-                          : {
-                              borderColor:
-                                `${theme.public_border}80`,
-                              background:
-                                `${theme.public_surface}30`,
-                              color:
-                                `${theme.public_text}65`,
-                            }
-                      }
-                    >
-                      <span
-                        className="text-[7px]"
+                    {selectedCategory === 'all' && (
+                      <motion.span
+                        layoutId="public-cat-pill"
+                        transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                        className="absolute inset-0 rounded-xl"
+                        style={{ background: accentGradient }}
+                      />
+                    )}
+                    <span className="relative z-10">All</span>
+                  </button>
+
+                  {categories.map((category) => {
+                    const isSelected = selectedCategory === category.id;
+                    const count = categoryCounts[category.id] || 0;
+                    if (count === 0) return null;
+
+                    return (
+                      <button
+                        key={category.id}
+                        type="button"
+                        onClick={() => scrollToCategory(category.id)}
+                        className="relative shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold whitespace-nowrap transition-colors"
                         style={{
-                          color:
-                            theme.public_accent_soft,
+                          color: isSelected ? buttonText : design.text_color,
                         }}
                       >
-                        {String(
-                          index +
-                            1
-                        ).padStart(
-                          2,
-                          '0'
+                        {isSelected && (
+                          <motion.span
+                            layoutId="public-cat-pill"
+                            transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                            className="absolute inset-0 rounded-xl"
+                            style={{ background: accentGradient }}
+                          />
                         )}
-                      </span>
+                        <span className="relative z-10">{category.name}</span>
+                        <span className="relative z-10 text-[10px] font-black tabular-nums opacity-70">
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
 
-                      {
-                        category.name
-                      }
-
-                      <span
-                        className="text-[7px]"
-                        style={{
-                          color:
-                            `${theme.public_text}35`,
-                        }}
-                      >
-                        {
-                          categoryCounts[
-                            category.id
-                          ] || 0
-                        }
-                      </span>
-                    </button>
-                  )
+                {activeCart.length > 0 && (
+                  <motion.button
+                    key={`nav-cart-${totalItems}`}
+                    initial={{ scale: 0.9 }}
+                    animate={{ scale: 1 }}
+                    transition={{ type: 'spring', stiffness: 440, damping: 22 }}
+                    type="button"
+                    onClick={() => setShowOrderPopup(true)}
+                    className="hidden sm:inline-flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-black whitespace-nowrap shadow-sm"
+                    style={{
+                      background: accentGradient,
+                      color: buttonText,
+                    }}
+                  >
+                    <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
+                    <span className="tabular-nums">
+                      {totalItems} · {restaurant.currency}
+                      {formatPrice(grandTotal)}
+                    </span>
+                  </motion.button>
                 )}
 
+                {design.show_search && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSearchBar((prev) => {
+                        if (prev) setSearchQuery('');
+                        return !prev;
+                      });
+                    }}
+                    aria-label="Search menu"
+                    className="shrink-0 h-9 w-9 rounded-xl border flex items-center justify-center transition"
+                    style={{
+                      borderColor: showSearchBar ? design.accent_color : design.border_color,
+                      background: showSearchBar ? accentSoftBg : design.surface_color,
+                      color: showSearchBar ? design.accent_color : design.text_color,
+                    }}
+                  >
+                    {showSearchBar ? <X className="h-4 w-4" /> : <Search className="h-4 w-4" />}
+                  </button>
+                )}
               </div>
 
-              {/* CART MINI STATUS */}
+              <AnimatePresence>
+                {design.show_search && showSearchBar && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.2 }}
+                    className="overflow-hidden"
+                  >
+                    <div className="pb-3">
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 opacity-50" />
+                        <input
+                          type="search"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          placeholder="Search dishes, ingredients, or sizes..."
+                          className="w-full rounded-xl border pl-10 pr-4 py-2.5 text-sm outline-none"
+                          style={{
+                            background: design.surface_color,
+                            borderColor: design.border_color,
+                            color: design.text_color,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          </div>
+        );
 
-              {cart.length > 0 && (
-                <button
-                  onClick={() =>
-                    setShowOrderPopup(
-                      true
-                    )
-                  }
-                  className="hidden sm:flex shrink-0 items-center gap-2 px-3 py-2 rounded-full border transition-all"
+      case 'branches': {
+        if (branches.length <= 1) return null;
+        return (
+          <div
+            key="section-branches"
+            className={`max-w-7xl mx-auto px-4 sm:px-8 ${sectionSpacingStyle.blockPy}`}
+          >
+            <motion.div
+              id="branch-selector-anchor"
+              initial={isSubtle ? false : { opacity: 0, y: 12 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.3 }}
+              transition={{ duration: 0.35 }}
+              className="flex flex-col gap-2.5 border p-4 sm:flex-row sm:items-center sm:justify-between"
+              style={cardPresentationStyle(false)}
+            >
+              <div className="flex items-center gap-2.5">
+                <span
+                  className="flex h-8 w-8 items-center justify-center rounded-xl shrink-0"
                   style={{
-                    borderColor:
-                      `${theme.public_accent}60`,
-                    background:
-                      `${theme.public_accent}12`,
-                    color:
-                      theme.public_accent,
+                    background: accentSoftBg,
+                    color: design.accent_color,
                   }}
                 >
-                  <ShoppingBag
-                    size={13}
-                  />
+                  <Store className="h-4 w-4" />
+                </span>
+                <label
+                  htmlFor="public-menu-branch"
+                  className="text-xs font-bold"
+                  style={{ color: design.text_color }}
+                >
+                  Ordering from branch
+                </label>
+              </div>
 
-                  <span className="text-[8px] font-black">
-                    {totalItems}
-                  </span>
-                </button>
-              )}
-
-            </div>
-
-          </div>
-        </div>
-
-        {/* ==================================================
-            MENU CONTENT
-        ================================================== */}
-
-        <main className="relative z-10 max-w-7xl mx-auto px-4 sm:px-8 lg:px-12">
-
-          {branches.length > 1 && (
-            <div className="flex flex-col gap-2 border-b py-5 sm:flex-row sm:items-center sm:justify-between" style={{ borderColor: theme.public_border }}>
-              <label htmlFor="public-menu-branch" className="text-xs font-bold" style={{ color: theme.public_text }}>
-                Ordering from branch
-              </label>
               <select
                 id="public-menu-branch"
                 value={selectedBranchId}
@@ -3149,2128 +2495,1813 @@ export default function PublicMenuPage() {
                   setBranchRoutingMessage('');
                   setSelectedBranchId(event.target.value);
                 }}
-                className="min-w-0 rounded-xl border px-3 py-2 text-sm disabled:opacity-60 sm:min-w-64"
-                style={{ background: theme.public_surface, color: theme.public_text, borderColor: theme.public_border }}
+                className="min-w-0 rounded-xl border px-3 py-2 text-sm font-semibold sm:min-w-64 outline-none"
+                style={{
+                  background: design.bg_color,
+                  color: design.text_color,
+                  borderColor: design.border_color,
+                }}
               >
                 {branches.map((branch) => (
-                  <option key={branch.id} value={branch.id}>{branch.name}</option>
+                  <option key={branch.id} value={branch.id}>
+                    {branch.name}
+                  </option>
                 ))}
               </select>
+            </motion.div>
+          </div>
+        );
+      }
+
+      case 'banners': {
+        if (!hasActiveBanner) return null;
+        return (
+          <motion.div
+            key="section-banners"
+            initial={isSubtle ? false : { opacity: 0, y: 18 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.2 }}
+            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+            className={`max-w-7xl mx-auto px-4 sm:px-8 ${sectionSpacingStyle.blockPy}`}
+          >
+            <PublicMenuBanner
+              config={bannerConfig}
+              design={design}
+              onSelectCategory={(catId) => scrollToCategory(catId)}
+            />
+          </motion.div>
+        );
+      }
+
+      case 'specials': {
+        if (
+          !design.show_specials ||
+          discountedDishes.length === 0 ||
+          selectedCategory !== 'all' ||
+          normalizedQuery
+        ) {
+          return null;
+        }
+        return (
+          <section
+            key="section-specials"
+            id="specials-anchor"
+            className={`scroll-mt-24 max-w-7xl mx-auto px-4 sm:px-8 ${sectionSpacingStyle.blockPy}`}
+          >
+            <motion.div
+              initial={isSubtle ? false : { opacity: 0, y: 12 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.3 }}
+              transition={{ duration: 0.4 }}
+              className="mb-4 flex items-end justify-between gap-4"
+            >
+              <div>
+                <p
+                  className="text-[11px] font-black uppercase tracking-[0.2em]"
+                  style={{ color: design.accent_color }}
+                >
+                  Limited Offers
+                </p>
+                <h2
+                  className={`mt-0.5 text-2xl sm:text-3xl tracking-tight ${headingWeightClass}`}
+                  style={{
+                    fontFamily: headingFont,
+                    color: design.text_color,
+                  }}
+                >
+                  {design.specials_title || 'Chef Specials & Active Offers'}
+                </h2>
+              </div>
+            </motion.div>
+
+            <div className="flex gap-4 overflow-x-auto no-scrollbar pb-2 snap-x snap-mandatory sm:grid sm:grid-cols-2 lg:grid-cols-3 sm:overflow-visible">
+              {discountedDishes.slice(0, 3).map((item, idx) => {
+                const activeSize = getActiveSizeForItem(item);
+                const originalPrice = getBasePriceForSize(item, activeSize);
+                const finalPrice = getDiscountedPrice(item, activeSize);
+                const discountLabel = getDiscountLabel(item);
+                const addons = availableAddonsForItem(item);
+                const hasBroken = Boolean(brokenImages[item.id]);
+
+                return (
+                  <motion.article
+                    key={`special-${item.id}`}
+                    initial={isSubtle ? false : { opacity: 0, y: 20, scale: 0.98 }}
+                    whileInView={{ opacity: 1, y: 0, scale: 1 }}
+                    viewport={{ once: true, amount: 0.15 }}
+                    transition={{ duration: 0.42, delay: idx * 0.08 }}
+                    whileHover={isSubtle ? undefined : { y: -6, scale: 1.015 }}
+                    className="group min-w-[270px] sm:min-w-0 snap-start flex flex-col overflow-hidden border transition-shadow hover:shadow-2xl"
+                    style={cardPresentationStyle(true)}
+                  >
+                    {design.show_item_images && (
+                      <div
+                        className="relative aspect-[16/10] w-full overflow-hidden border-b"
+                        style={{
+                          background: design.bg_color,
+                          borderColor: design.border_color,
+                        }}
+                      >
+                        {item.image_url && !hasBroken ? (
+                          <img
+                            src={item.image_url}
+                            alt={item.name}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setBrokenImages((prev) => ({
+                                ...prev,
+                                [item.id]: true,
+                              }))
+                            }
+                            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-108"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center">
+                            <UtensilsCrossed
+                              className="h-8 w-8 opacity-30"
+                              style={{ color: design.accent_color }}
+                            />
+                          </div>
+                        )}
+                        <motion.span
+                          animate={isLively ? { scale: [1, 1.05, 1] } : undefined}
+                          transition={{ duration: 2.6, repeat: Infinity, ease: 'easeInOut' }}
+                          className="absolute top-3 left-3 rounded-lg px-2.5 py-1 text-[10px] font-black uppercase tracking-wider shadow whitespace-nowrap"
+                          style={{
+                            background: accentGradient,
+                            color: buttonText,
+                          }}
+                        >
+                          {discountLabel}
+                        </motion.span>
+                      </div>
+                    )}
+
+                    <div className="flex-1 flex flex-col p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <h3
+                          className={`text-base font-black leading-snug ${headingWeightClass}`}
+                          style={{ fontFamily: headingFont }}
+                        >
+                          {item.name}
+                        </h3>
+                        <div className="shrink-0 text-right tabular-nums">
+                          <span
+                            className="block text-[11px] line-through opacity-50"
+                            style={{ color: design.muted_text_color }}
+                          >
+                            {restaurant.currency}
+                            {formatPrice(originalPrice)}
+                          </span>
+                          <span
+                            className="text-base font-black"
+                            style={{ color: design.accent_color }}
+                          >
+                            {restaurant.currency}
+                            {formatPrice(finalPrice)}
+                          </span>
+                        </div>
+                      </div>
+
+                      {item.description && (
+                        <p
+                          className="mt-1.5 text-xs leading-relaxed line-clamp-2"
+                          style={{ color: design.muted_text_color }}
+                        >
+                          {item.description}
+                        </p>
+                      )}
+
+                      <div className="mt-auto pt-4 flex items-center justify-between gap-2">
+                        {!design.show_item_images && (
+                          <span
+                            className="rounded-lg px-2 py-1 text-[10px] font-black uppercase"
+                            style={{
+                              background: accentSoftBg,
+                              color: design.accent_color,
+                            }}
+                          >
+                            {discountLabel}
+                          </span>
+                        )}
+                        <motion.button
+                          whileHover={isSubtle ? undefined : { scale: 1.02 }}
+                          whileTap={{ scale: 0.97 }}
+                          type="button"
+                          onClick={() => openExtrasSelector(item)}
+                          className="inline-flex w-full min-h-[40px] items-center justify-center gap-1.5 px-4 py-2 text-xs font-black whitespace-nowrap shadow-sm transition hover:opacity-95"
+                          style={{
+                            borderRadius: innerRadius,
+                            background: accentGradient,
+                            color: buttonText,
+                          }}
+                        >
+                          <Plus className="h-3.5 w-3.5 shrink-0" />
+                          <span>{addons.length > 0 ? 'Customize & Add' : 'Add Special'}</span>
+                        </motion.button>
+                      </div>
+                    </div>
+                  </motion.article>
+                );
+              })}
             </div>
-          )}
+          </section>
+        );
+      }
 
-          <div className="py-14 sm:py-20">
-
-            {categories.map(
-              (
-                category,
-                categoryIndex
-              ) => {
-
-                const categoryItems =
-                  menuItems.filter(
-                    (item) =>
-                      item.category_id ===
-                      category.id &&
-                      (!item.branch_ids || item.branch_ids.length === 0 || item.branch_ids.includes(selectedBranchId))
+      case 'menu_grid':
+        return (
+          <main
+            key="section-menu-grid"
+            id="menu-interface"
+            className={`relative z-10 max-w-7xl mx-auto px-4 sm:px-8 ${sectionSpacingStyle.blockPy} pb-24`}
+          >
+            {/* MENU CATEGORIES & DISH GRID */}
+            <div id="menu-grid-anchor" className={`scroll-mt-20 ${sectionSpacingStyle.listSpace}`}>
+              {categories.map((category) => {
+                const items = branchFilteredItems.filter((item) => {
+                  if (item.category_id !== category.id) return false;
+                  if (selectedCategory !== 'all' && selectedCategory !== category.id) return false;
+                  if (!normalizedQuery) return true;
+                  const sizes = availableSizesForItem(item);
+                  return (
+                    item.name.toLowerCase().includes(normalizedQuery) ||
+                    (item.description || '').toLowerCase().includes(normalizedQuery) ||
+                    sizes.some((s) => s.name.toLowerCase().includes(normalizedQuery))
                   );
+                });
 
-                if (
-                  categoryItems.length ===
-                  0
-                ) {
-                  return null;
-                }
-
-                if (
-                  selectedCategory !==
-                    'all' &&
-                  selectedCategory !==
-                    category.id
-                ) {
-                  return null;
-                }
+                if (items.length === 0) return null;
 
                 return (
                   <section
-                    key={
-                      category.id
-                    }
+                    key={category.id}
                     id={`category-${category.id}`}
-                    className="scroll-mt-24 mb-20 sm:mb-28"
+                    className="scroll-mt-20"
                   >
-
-                    {/* CATEGORY HEADER */}
-
-                    <div className="relative mb-9 sm:mb-12">
-
-                      <div className="flex items-end justify-between gap-5">
-
-                        <div>
-
-                          <div className="flex items-center gap-3 mb-3">
-
-                            <span
-                              className="text-[8px] uppercase tracking-[.35em] font-bold"
-                              style={{
-                                color:
-                                  theme.public_accent,
-                              }}
-                            >
-                              Sector
-                            </span>
-
-                            <span
-                              className="w-8 h-px"
-                              style={{
-                                background:
-                                  `${theme.public_accent}70`,
-                              }}
-                            />
-
-                            <span
-                              className="text-[8px] font-mono"
-                              style={{
-                                color:
-                                  `${theme.public_text}35`,
-                              }}
-                            >
-                              {String(
-                                categoryIndex +
-                                  1
-                              ).padStart(
-                                2,
-                                '0'
-                              )}
-                            </span>
-
-                          </div>
-
-                          <h2
-                            className="font-serif text-4xl sm:text-5xl lg:text-6xl leading-none tracking-[-.025em]"
-                            style={{
-                              color:
-                                theme.public_text,
-                            }}
-                          >
-                            {
-                              category.name
-                            }
-                          </h2>
-
-                        </div>
-
-                        <div
-                          className="hidden sm:flex items-center gap-3 px-3 py-2 rounded-full border"
+                    <motion.div
+                      initial={isSubtle ? false : { opacity: 0, x: -10 }}
+                      whileInView={{ opacity: 1, x: 0 }}
+                      viewport={{ once: true, amount: 0.35 }}
+                      transition={{ duration: 0.35 }}
+                      className="mb-5 flex items-baseline justify-between gap-4 border-b pb-3"
+                      style={{ borderColor: design.border_color }}
+                    >
+                      <div className="flex items-center gap-3">
+                        <span
+                          className="h-5 w-1.5 rounded-full"
+                          style={{ background: accentGradient }}
+                        />
+                        <h2
+                          className={`text-2xl sm:text-3xl tracking-tight ${headingWeightClass}`}
                           style={{
-                            borderColor:
-                              `${theme.public_border}80`,
-                            background:
-                              `${theme.public_surface}40`,
+                            fontFamily: headingFont,
+                            color: design.text_color,
                           }}
                         >
-                          <span
-                            className="w-1.5 h-1.5 rounded-full"
-                            style={{
-                              background:
-                                theme.public_accent,
-                            }}
-                          />
-
-                          <span
-                            className="text-[8px] uppercase tracking-[.2em]"
-                            style={{
-                              color:
-                                `${theme.public_text}55`,
-                            }}
-                          >
-                            {
-                              categoryItems.length
-                            }{' '}
-                            dishes
-                          </span>
-                        </div>
-
+                          {category.name}
+                        </h2>
                       </div>
-
-                      <div className="mt-5 h-px relative overflow-hidden"
-                        style={{
-                          background:
-                            `${theme.public_border}70`,
-                        }}
+                      <span
+                        className="text-xs font-bold tabular-nums shrink-0"
+                        style={{ color: design.muted_text_color }}
                       >
-                        <div
-                          className="absolute left-0 top-0 h-px w-24"
-                          style={{
-                            background:
-                              theme.public_accent,
-                            boxShadow:
-                              `0 0 15px ${theme.public_accent}`,
-                          }}
-                        />
-                      </div>
+                        {items.length} {items.length === 1 ? 'dish' : 'dishes'}
+                      </span>
+                    </motion.div>
 
-                    </div>
+                    <div className={`grid ${sectionSpacingStyle.cardGap} ${gridColumnsClass}`}>
+                      {items.map((item, idx) => {
+                        const sizes = availableSizesForItem(item);
+                        const addons = availableAddonsForItem(item);
+                        const activeSize = getActiveSizeForItem(item);
 
-                    {/* FOOD CARDS */}
+                        const discounted = isDiscountCurrentlyActive(item);
+                        const originalPrice = getBasePriceForSize(item, activeSize);
+                        const finalPrice = getDiscountedPrice(item, activeSize);
+                        const discountLabel = getDiscountLabel(item);
 
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 lg:gap-7">
+                        const activeSizeQty = getActiveSizeQuantity(item);
+                        const totalQty = getTotalItemQuantity(item.id);
+                        const hasBroken = Boolean(brokenImages[item.id]);
 
-                      {categoryItems.map(
-                        (
-                          item,
-                          itemIndex
-                        ) => {
-
-                          const discounted =
-                            isDiscountCurrentlyActive(
-                              item
-                            );
-
-                          const finalPrice =
-                            getDiscountedPrice(
-                              item
-                            );
-
-                          const discountLabel =
-                            getDiscountLabel(
-                              item
-                            );
-
-                          const quantity =
-                            getTotalItemQuantity(
-                              item.id
-                            );
-
-                          const isActive =
-                            activeCard ===
-                            item.id;
-
-                          return (
-                            <article
-                              key={
-                                item.id
-                              }
-                              onMouseEnter={() =>
-                                setActiveCard(
-                                  item.id
-                                )
-                              }
-                              onMouseLeave={() =>
-                                setActiveCard(
-                                  null
-                                )
-                              }
-                              className="nova-card relative overflow-hidden rounded-[26px] border nova-shimmer"
-                              style={{
-                                borderColor:
-                                  isActive
-                                    ? `${theme.public_accent}75`
-                                    : `${theme.public_border}80`,
-                                background:
-                                  theme.public_surface,
-                                boxShadow:
-                                  isActive
-                                    ? `0 25px 70px ${theme.public_accent}12`
-                                    : '0 20px 60px rgba(0,0,0,.10)',
-                              }}
-                            >
-
-                              {/* TOP TECH LINE */}
-
-                              <div
-                                className="absolute left-0 right-0 top-0 h-px"
-                                style={{
-                                  background:
-                                    isActive
-                                      ? theme.public_accent
-                                      : `${theme.public_accent}25`,
-                                }}
+                        return (
+                          <motion.article
+                            key={item.id}
+                            id={`dish-${item.id}`}
+                            initial={
+                              isSubtle
+                                ? false
+                                : { opacity: 0, y: isCinematic ? 22 : 14, scale: 0.985 }
+                            }
+                            whileInView={{ opacity: 1, y: 0, scale: 1 }}
+                            viewport={{ once: true, amount: 0.12 }}
+                            transition={{
+                              duration: isCinematic ? 0.44 : 0.3,
+                              delay: Math.min((idx % 4) * 0.05, 0.18),
+                              ease: [0.22, 1, 0.36, 1],
+                            }}
+                            whileHover={isSubtle ? undefined : { y: -4, scale: 1.01 }}
+                            className="group relative overflow-hidden border p-4 sm:p-5 transition-all"
+                            style={cardPresentationStyle(totalQty > 0)}
+                          >
+                            {isLively && (
+                              <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/[0.05] to-transparent transition-transform duration-700 group-hover:translate-x-full"
                               />
+                            )}
 
-                              <div className="p-3 sm:p-4">
-
-                                <div className="flex gap-4 sm:gap-5">
-
-                                  {/* IMAGE */}
-
-                                  <div
-                                    className="relative shrink-0 w-[118px] h-[118px] sm:w-[150px] sm:h-[150px] overflow-hidden rounded-[20px]"
-                                    style={{
-                                      background:
-                                        theme.public_background,
-                                      boxShadow:
-                                        `0 15px 45px rgba(0,0,0,.18)`,
-                                    }}
-                                  >
-
-                                    {item.image_url ? (
-                                      <img
-                                        src={
-                                          item.image_url
-                                        }
-                                        alt={
-                                          item.name
-                                        }
-                                        className="nova-image w-full h-full object-cover"
+                            <div className="relative flex gap-4">
+                              {design.show_item_images && (
+                                <div
+                                  className="relative h-24 w-24 sm:h-28 sm:w-28 shrink-0 overflow-hidden border"
+                                  style={{
+                                    borderRadius: innerRadius,
+                                    background: design.bg_color,
+                                    borderColor: design.border_color,
+                                  }}
+                                >
+                                  {item.image_url && !hasBroken ? (
+                                    <img
+                                      src={item.image_url}
+                                      alt={item.name}
+                                      referrerPolicy="no-referrer"
+                                      onError={() =>
+                                        setBrokenImages((prev) => ({
+                                          ...prev,
+                                          [item.id]: true,
+                                        }))
+                                      }
+                                      className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-108"
+                                    />
+                                  ) : (
+                                    <div className="flex h-full w-full items-center justify-center">
+                                      <UtensilsCrossed
+                                        className="h-6 w-6 opacity-25"
+                                        style={{ color: design.accent_color }}
                                       />
-                                    ) : (
-                                      <div className="w-full h-full flex items-center justify-center">
-                                        <span
-                                          className="font-serif text-4xl"
-                                          style={{
-                                            color:
-                                              `${theme.public_accent}45`,
-                                          }}
-                                        >
-                                          N
-                                        </span>
-                                      </div>
-                                    )}
-
-                                    {/* IMAGE DEPTH */}
-
-                                    <div
-                                      className="absolute inset-0"
-                                      style={{
-                                        background:
-                                          `linear-gradient(145deg, transparent 45%, ${theme.public_accent}18 100%)`,
-                                      }}
-                                    />
-
-                                    {/* AR CORNERS */}
-
-                                    <div
-                                      className="absolute top-2 left-2 w-3 h-3 border-l border-t"
-                                      style={{
-                                        borderColor:
-                                          theme.public_accent,
-                                      }}
-                                    />
-
-                                    <div
-                                      className="absolute bottom-2 right-2 w-3 h-3 border-r border-b"
-                                      style={{
-                                        borderColor:
-                                          theme.public_accent,
-                                      }}
-                                    />
-
-                                    {/* DISCOUNT */}
-
-                                    {discounted && (
-                                      <div
-                                        className="absolute top-2 right-2 px-2 py-1 rounded-full backdrop-blur-md"
-                                        style={{
-                                          background:
-                                            `${theme.public_accent}E8`,
-                                          color:
-                                            theme.public_button_text,
-                                        }}
-                                      >
-                                        <span className="text-[7px] font-black uppercase tracking-[.1em]">
-                                          {
-                                            discountLabel
-                                          }
-                                        </span>
-                                      </div>
-                                    )}
-
-                                  </div>
-
-                                  {/* INFORMATION */}
-
-                                  <div className="min-w-0 flex-1 flex flex-col">
-
-                                    <div className="flex items-start justify-between gap-3">
-
-                                      <div className="min-w-0">
-
-                                        <div className="flex items-center gap-2 mb-1.5">
-
-                                          <span
-                                            className="text-[7px] uppercase tracking-[.25em]"
-                                            style={{
-                                              color:
-                                                theme.public_accent_soft,
-                                            }}
-                                          >
-                                            {String(
-                                              itemIndex +
-                                                1
-                                            ).padStart(
-                                              2,
-                                              '0'
-                                            )}
-                                          </span>
-
-                                          {quantity >
-                                            0 && (
-                                            <span
-                                              className="text-[7px] uppercase tracking-[.18em] font-bold"
-                                              style={{
-                                                color:
-                                                  theme.public_accent,
-                                              }}
-                                            >
-                                              In order
-                                            </span>
-                                          )}
-
-                                        </div>
-
-                                        <h3
-                                          className="font-serif text-xl sm:text-2xl leading-tight"
-                                          style={{
-                                            color:
-                                              theme.public_text,
-                                          }}
-                                        >
-                                          {
-                                            item.name
-                                          }
-                                        </h3>
-
-                                      </div>
-
-                                      {/* PRICE */}
-
-                                      <div className="shrink-0 text-right">
-
-                                        {discounted ? (
-                                          <>
-                                            <span
-                                              className="block text-[9px] line-through"
-                                              style={{
-                                                color:
-                                                  `${theme.public_text}45`,
-                                              }}
-                                            >
-                                              {
-                                                restaurant.currency
-                                              }
-                                              {getAdjustedPrice(
-                                                item
-                                              ).toFixed(
-                                                2
-                                              )}
-                                            </span>
-
-                                            <span
-                                              className="block mt-1 text-base sm:text-lg font-black"
-                                              style={{
-                                                color:
-                                                  theme.public_accent,
-                                              }}
-                                            >
-                                              {
-                                                restaurant.currency
-                                              }
-                                              {finalPrice.toFixed(
-                                                2
-                                              )}
-                                            </span>
-                                          </>
-                                        ) : (
-                                          <span
-                                            className="text-base sm:text-lg font-black"
-                                            style={{
-                                              color:
-                                                theme.public_accent,
-                                            }}
-                                          >
-                                            {
-                                              restaurant.currency
-                                            }
-                                            {finalPrice.toFixed(
-                                              2
-                                            )}
-                                          </span>
-                                        )}
-
-                                      </div>
-
-                                    </div>
-
-                                    {item.description && (
-                                      <p
-                                        className="mt-2.5 text-[11px] sm:text-xs leading-relaxed line-clamp-3"
-                                        style={{
-                                          color:
-                                            `${theme.public_text}75`,
-                                        }}
-                                      >
-                                        {
-                                          item.description
-                                        }
-                                      </p>
-                                    )}
-
-                                    <div className="mt-auto pt-4">
-
-                                      {quantity ===
-                                      0 ? (
-                                        <button
-                                          onClick={() =>
-                                            openExtrasSelector(
-                                              item
-                                            )
-                                          }
-                                          className="group inline-flex items-center gap-2"
-                                        >
-
-                                          <span
-                                            className="w-8 h-8 rounded-full border flex items-center justify-center transition-all group-hover:scale-110"
-                                            style={{
-                                              borderColor:
-                                                `${theme.public_accent}70`,
-                                              background:
-                                                `${theme.public_accent}10`,
-                                              color:
-                                                theme.public_accent,
-                                            }}
-                                          >
-                                            <Plus
-                                              size={
-                                                14
-                                              }
-                                            />
-                                          </span>
-
-                                          <span
-                                            className="text-[8px] uppercase tracking-[.2em] font-bold"
-                                            style={{
-                                              color:
-                                                theme.public_accent,
-                                            }}
-                                          >
-                                            {availableExtrasForItem(
-                                              item
-                                            ).length >
-                                            0
-                                              ? 'Customize'
-                                              : 'Add to order'}
-                                          </span>
-
-                                        </button>
-                                      ) : (
-                                        <div className="flex items-center gap-3">
-
-                                          <div
-                                            className="inline-flex items-center rounded-full border p-1"
-                                            style={{
-                                              borderColor:
-                                                `${theme.public_accent}50`,
-                                              background:
-                                                `${theme.public_accent}08`,
-                                            }}
-                                          >
-
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                decreaseQuantity(
-                                                  item.id,
-                                                  []
-                                                )
-                                              }
-                                              className="w-7 h-7 rounded-full flex items-center justify-center transition-all hover:scale-105"
-                                              style={{
-                                                color:
-                                                  theme.public_accent,
-                                              }}
-                                            >
-                                              <Minus
-                                                size={
-                                                  13
-                                                }
-                                              />
-                                            </button>
-
-                                            <span
-                                              className="w-7 text-center text-xs font-black"
-                                              style={{
-                                                color:
-                                                  theme.public_text,
-                                              }}
-                                            >
-                                              {
-                                                quantity
-                                              }
-                                            </span>
-
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                addToCart(
-                                                  item,
-                                                  []
-                                                )
-                                              }
-                                              className="w-7 h-7 rounded-full flex items-center justify-center transition-all hover:scale-105"
-                                              style={{
-                                                color:
-                                                  theme.public_accent,
-                                              }}
-                                            >
-                                              <Plus
-                                                size={
-                                                  13
-                                                }
-                                              />
-                                            </button>
-
-                                          </div>
-
-                                          <button
-                                            onClick={() =>
-                                              openExtrasSelector(
-                                                item
-                                              )
-                                            }
-                                            className="text-[8px] uppercase tracking-[.16em] font-bold"
-                                            style={{
-                                              color:
-                                                `${theme.public_text}55`,
-                                            }}
-                                          >
-                                            Customize
-                                          </button>
-
-                                        </div>
-                                      )}
-
-                                    </div>
-
-                                  </div>
-
-                                </div>
-
-                                                                {/* CART LINE BREAKDOWN */}
-
-                                {quantity > 0 &&
-                                  cart.filter(
-                                    (cartItem) =>
-                                      cartItem.id === item.id
-                                  ).length > 0 && (
-                                    <div
-                                      className="mt-4 pt-4 border-t flex flex-wrap gap-2"
-                                      style={{
-                                        borderColor:
-                                          `${theme.public_border}55`,
-                                      }}
-                                    >
-                                      {cart
-                                        .filter(
-                                          (cartItem) =>
-                                            cartItem.id === item.id
-                                        )
-                                        .map((cartItem) => (
-                                          <div
-                                            key={`${cartItem.id}-${getExtraSignature(
-                                              cartItem.selectedExtras
-                                            )}`}
-                                            className="flex items-center gap-2.5 rounded-full border px-3 py-2 backdrop-blur-md"
-                                            style={{
-                                              /*
-                                               * IMPORTANT:
-                                               * This is intentionally a dark
-                                               * contrast surface instead of
-                                               * theme.public_surface.
-                                               *
-                                               * Some restaurant themes use a
-                                               * light public surface while
-                                               * their text is white.
-                                               */
-                                              background:
-                                                "rgba(8,11,18,0.92)",
-                                              borderColor:
-                                                cartItem.selectedExtras.length > 0
-                                                  ? `${theme.public_accent}45`
-                                                  : "rgba(255,255,255,0.14)",
-                                              boxShadow:
-                                                "0 8px 25px rgba(0,0,0,0.18)",
-                                            }}
-                                          >
-
-                                            {/* QUANTITY */}
-
-                                            <span
-                                              className="text-[9px] font-black"
-                                              style={{
-                                                color: "#FFFFFF",
-                                                textShadow:
-                                                  "0 1px 8px rgba(0,0,0,.45)",
-                                              }}
-                                            >
-                                              {cartItem.quantity}×
-                                            </span>
-
-
-                                            {/* ACCENT INDICATOR */}
-
-                                            {cartItem.selectedExtras.length >
-                                              0 && (
-                                              <span
-                                                className="w-1.5 h-1.5 rounded-full shrink-0"
-                                                style={{
-                                                  background:
-                                                    theme.public_accent,
-                                                  boxShadow:
-                                                    `0 0 9px ${theme.public_accent}`,
-                                                }}
-                                              />
-                                            )}
-
-
-                                            {/* EXTRAS */}
-
-                                            {cartItem.selectedExtras.length >
-                                              0 && (
-                                              <span
-                                                className="text-[8px] font-semibold leading-none"
-                                                style={{
-                                                  color:
-                                                    "rgba(255,255,255,0.88)",
-                                                  textShadow:
-                                                    "0 1px 8px rgba(0,0,0,.35)",
-                                                }}
-                                              >
-                                                {cartItem.selectedExtras
-                                                  .map(
-                                                    (extra) =>
-                                                      extra.name
-                                                  )
-                                                  .join(", ")}
-                                              </span>
-                                            )}
-
-                                          </div>
-                                        ))}
                                     </div>
                                   )}
 
-                              </div>
-
-                            </article>
-                          );
-                        }
-                      )}
-
-                    </div>
-
-                  </section>
-                );
-              }
-            )}
-
-            {/* EMPTY MENU */}
-
-            {menuItems.length ===
-              0 && (
-              <div className="py-24 text-center">
-
-                <div
-                  className="w-16 h-16 mx-auto rounded-full border flex items-center justify-center"
-                  style={{
-                    borderColor:
-                      `${theme.public_accent}40`,
-                  }}
-                >
-                  <Sparkles
-                    size={20}
-                    style={{
-                      color:
-                        theme.public_accent,
-                    }}
-                  />
-                </div>
-
-                <h2
-                  className="mt-6 text-xl font-serif"
-                  style={{
-                    color:
-                      theme.public_text,
-                  }}
-                >
-                  Menu coming soon
-                </h2>
-
-                <p
-                  className="mt-2 text-xs"
-                  style={{
-                    color:
-                      `${theme.public_text}50`,
-                  }}
-                >
-                  This restaurant has not
-                  published any dishes yet.
-                </p>
-
-              </div>
-            )}
-
-          </div>
-
-        </main>
-
-      </section>
-
-            {/* ==================================================
-          EXTRAS / CUSTOMIZATION
-      ================================================== */}
-
-      {selectedExtrasItem && (
-        <div
-          className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-3 sm:p-5"
-          style={{
-            background:
-              "rgba(0,0,0,.72)",
-            backdropFilter:
-              "blur(18px)",
-          }}
-        >
-
-          <div
-            className="relative w-full max-w-lg max-h-[88svh] overflow-hidden rounded-[30px] border shadow-2xl"
-            style={{
-              /*
-               * DEDICATED DARK MODAL SURFACE
-               *
-               * We intentionally do NOT use theme.public_surface here.
-               * A restaurant theme can have a light surface while its
-               * public text color is white.
-               *
-               * The modal is an interactive command surface, so it gets
-               * guaranteed contrast while still using the restaurant's
-               * accent color everywhere important.
-               */
-              background:
-                "linear-gradient(145deg, rgba(9,12,20,0.985), rgba(17,21,32,0.975))",
-              borderColor:
-                `${theme.public_accent}55`,
-              color:
-                "#FFFFFF",
-              boxShadow:
-                `0 30px 120px rgba(0,0,0,.6), 0 0 70px ${theme.public_accent}10`,
-            }}
-          >
-
-            {/* MODAL AMBIENT */}
-
-            <div
-              className="absolute -top-32 -right-32 w-64 h-64 rounded-full blur-[80px] pointer-events-none"
-              style={{
-                background:
-                  `${theme.public_accent}18`,
-              }}
-            />
-
-            <div
-              className="absolute -bottom-40 -left-40 w-72 h-72 rounded-full blur-[100px] pointer-events-none"
-              style={{
-                background:
-                  `${theme.public_accent_soft}08`,
-              }}
-            />
-
-
-            {/* HEADER */}
-
-            <div
-              className="relative p-5 sm:p-6 border-b"
-              style={{
-                borderColor:
-                  "rgba(255,255,255,0.10)",
-              }}
-            >
-
-              {/* CLOSE */}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedExtrasItem(null);
-                  setSelectedExtras({});
-                }}
-                className="absolute top-4 right-4 w-9 h-9 rounded-full border flex items-center justify-center transition-all hover:scale-105"
-                style={{
-                  borderColor:
-                    "rgba(255,255,255,0.18)",
-                  color:
-                    "#FFFFFF",
-                  background:
-                    "rgba(255,255,255,0.06)",
-                  boxShadow:
-                    "0 6px 20px rgba(0,0,0,.18)",
-                }}
-              >
-                <X size={15} />
-              </button>
-
-
-              {/* PERSONALIZE LABEL */}
-
-              <div className="flex items-center gap-2 mb-2">
-
-                <Sparkles
-                  size={12}
-                  style={{
-                    color:
-                      theme.public_accent,
-                  }}
-                />
-
-                <span
-                  className="text-[8px] uppercase tracking-[.3em] font-black"
-                  style={{
-                    color:
-                      theme.public_accent,
-                  }}
-                >
-                  Personalize
-                </span>
-
-              </div>
-
-
-              {/* ITEM NAME */}
-
-              <h3
-                className="pr-10 text-2xl font-serif"
-                style={{
-                  color:
-                    "#FFFFFF",
-                  textShadow:
-                    "0 1px 18px rgba(0,0,0,.35)",
-                }}
-              >
-                {selectedExtrasItem.name}
-              </h3>
-
-
-              {/* DESCRIPTION */}
-
-              <p
-                className="mt-1 text-[10px]"
-                style={{
-                  color:
-                    "rgba(255,255,255,0.70)",
-                }}
-              >
-                Choose your extras and sauces
-              </p>
-
-            </div>
-
-
-            {/* ==================================================
-                EXTRAS
-            ================================================== */}
-
-            <div
-              className="relative p-5 sm:p-6 max-h-[50vh] overflow-y-auto space-y-2.5"
-            >
-
-              {selectedExtrasList.map(
-                (extra) => {
-
-                  const quantity =
-                    selectedExtras[
-                      extra.id
-                    ] || 0;
-
-                  return (
-                    <div
-                      key={
-                        extra.id
-                      }
-                      className="flex items-center justify-between gap-4 rounded-2xl border px-4 py-3 transition-all"
-                      style={{
-                        borderColor:
-                          quantity > 0
-                            ? `${theme.public_accent}70`
-                            : "rgba(255,255,255,0.12)",
-
-                        background:
-                          quantity > 0
-                            ? `${theme.public_accent}14`
-                            : "rgba(255,255,255,0.045)",
-
-                        boxShadow:
-                          quantity > 0
-                            ? `0 8px 25px ${theme.public_accent}08`
-                            : "none",
-                      }}
-                    >
-
-                      {/* EXTRA INFORMATION */}
-
-                      <div className="min-w-0">
-
-                        <p
-                          className="text-sm font-bold"
-                          style={{
-                            color:
-                              "#FFFFFF",
-                            textShadow:
-                              "0 1px 8px rgba(0,0,0,.3)",
-                          }}
-                        >
-                          {extra.name}
-                        </p>
-
-                        <p
-                          className="mt-1 text-[9px] uppercase tracking-[.15em]"
-                          style={{
-                            color:
-                              "rgba(255,255,255,0.68)",
-                          }}
-                        >
-                          {restaurant.currency}
-                          {formatPrice(Number(extra.price || 0))}{" "}
-                          each
-                        </p>
-
-                      </div>
-
-
-                      {/* ==================================================
-                          QUANTITY CONTROL
-                      ================================================== */}
-
-                      <div
-                        className="shrink-0 flex items-center gap-1 rounded-full border p-1"
-                        style={{
-                          borderColor:
-                            quantity > 0
-                              ? `${theme.public_accent}60`
-                              : "rgba(255,255,255,0.16)",
-
-                          background:
-                            "rgba(0,0,0,0.28)",
-                        }}
-                      >
-
-                        {/* MINUS */}
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            decreaseSelectedExtra(
-                              extra.id
-                            )
-                          }
-                          disabled={
-                            quantity === 0
-                          }
-                          className="w-8 h-8 rounded-full flex items-center justify-center disabled:opacity-25 transition-all hover:scale-105"
-                          style={{
-                            color:
-                              theme.public_accent,
-                          }}
-                        >
-                          <Minus
-                            size={
-                              14
-                            }
-                          />
-                        </button>
-
-
-                        {/* NUMBER */}
-
-                        <span
-                          className="w-7 text-center text-xs font-black"
-                          style={{
-                            color:
-                              quantity > 0
-                                ? theme.public_accent
-                                : "#FFFFFF",
-                            textShadow:
-                              "0 1px 8px rgba(0,0,0,.35)",
-                          }}
-                        >
-                          {quantity}
-                        </span>
-
-
-                        {/* PLUS */}
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            increaseSelectedExtra(
-                              extra.id
-                            )
-                          }
-                          className="w-8 h-8 rounded-full flex items-center justify-center transition-all hover:scale-105"
-                          style={{
-                            color:
-                              theme.public_accent,
-                          }}
-                        >
-                          <Plus
-                            size={
-                              14
-                            }
-                          />
-                        </button>
-
-                      </div>
-
-                    </div>
-                  );
-                }
-              )}
-
-            </div>
-
-
-            {/* ==================================================
-                FOOTER
-            ================================================== */}
-
-            <div
-              className="relative p-5 sm:p-6 border-t"
-              style={{
-                borderColor:
-                  "rgba(255,255,255,0.10)",
-                background:
-                  "rgba(0,0,0,0.18)",
-              }}
-            >
-
-              {/* TOTAL */}
-
-              <div className="flex items-center justify-between mb-4">
-
-                <span
-                  className="text-[8px] uppercase tracking-[.25em] font-bold"
-                  style={{
-                    color:
-                      "rgba(255,255,255,0.68)",
-                  }}
-                >
-                  Extras Total
-                </span>
-
-                <span
-                  className="text-lg font-black"
-                  style={{
-                    color:
-                      theme.public_accent,
-                    textShadow:
-                      `0 0 18px ${theme.public_accent}25`,
-                  }}
-                >
-                  {restaurant.currency}
-                  {formatPrice(
-                    selectedExtrasList.reduce(
-                      (sum, extra) =>
-                        sum +
-                        Number(extra.price || 0) *
-                          Number(selectedExtras[extra.id] || 0),
-                      0
-                    )
-                  )}
-                </span>
-
-              </div>
-
-
-              {/* ACTIONS */}
-
-              <div className="flex gap-2">
-
-                {/* CANCEL */}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedExtrasItem(null);
-                    setSelectedExtras({});
-                  }}
-                  className="flex-1 py-3.5 rounded-2xl border text-[9px] uppercase tracking-[.2em] font-black transition-all hover:-translate-y-0.5"
-                  style={{
-                    borderColor:
-                      "rgba(255,255,255,0.18)",
-                    background:
-                      "rgba(255,255,255,0.055)",
-                    color:
-                      "#FFFFFF",
-                  }}
-                >
-                  Cancel
-                </button>
-
-
-                {/* ADD TO ORDER */}
-
-                <button
-                  type="button"
-                  onClick={
-                    confirmSelectedExtras
-                  }
-                  className="flex-1 py-3.5 rounded-2xl text-[9px] uppercase tracking-[.2em] font-black transition-all hover:-translate-y-0.5"
-                  style={{
-                    background:
-                      theme.public_accent,
-                    color:
-                      theme.public_button_text,
-                    boxShadow:
-                      `0 12px 30px ${theme.public_accent}25`,
-                  }}
-                >
-                  Add to Order
-                </button>
-
-              </div>
-
-            </div>
-
-          </div>
-
-        </div>
-      )}
-
-
-            {/* ==================================================
-                FLOATING ORDER COMMAND CENTER
-            ================================================== */}
-
-            {cart.length > 0 && (
-              <div className="fixed bottom-4 left-3 right-3 z-[60]">
-
-                <div className="max-w-3xl mx-auto">
-
-                  {showOrderPopup ? (
-
-                    <div
-  className="relative overflow-hidden rounded-[26px] border backdrop-blur-2xl"
-  style={{
-    background:
-      "linear-gradient(145deg, rgba(8,11,18,0.975), rgba(16,20,30,0.965))",
-    borderColor:
-      `${theme.public_accent}55`,
-    color:
-      "#FFFFFF",
-    boxShadow:
-      `0 25px 100px rgba(0,0,0,.55), 0 0 50px ${theme.public_accent}08`,
-  }}
->
-
-                      {/* COMMAND LINE */}
-
-                      <div
-                        className="h-px"
-                        style={{
-                          background:
-                            `linear-gradient(90deg, transparent, ${theme.public_accent}, transparent)`,
-                        }}
-                      />
-
-
-                      {/* CLOSE */}
-
-<button
-  type="button"
-  onClick={() =>
-    setShowOrderPopup(false)
-  }
-  className="absolute top-3 right-3 z-50 w-8 h-8 rounded-full border flex items-center justify-center transition-all hover:bg-white/10 hover:scale-105"
-  style={{
-    borderColor:
-      "rgba(255,255,255,0.18)",
-    color:
-      "rgba(255,255,255,0.92)",
-    background:
-      "rgba(8,11,18,0.92)",
-    boxShadow:
-      "0 6px 20px rgba(0,0,0,.30)",
-  }}
->
-  <X size={13} />
-</button>
-
-
-                      <div className="px-4 pb-4 pt-12 sm:px-5 sm:pb-5 sm:pt-12">
-
-                        <div className="flex flex-col sm:flex-row gap-4">
-
-
-                          {/* ORDER ITEMS */}
-
-                          <div className="flex-1 min-w-0">
-
-                            <div className="flex items-center gap-2">
-
-                              <ShoppingBag
-                                size={13}
-                                style={{
-                                  color:
-                                    theme.public_accent,
-                                }}
-                              />
-
-                              <span
-                                className="text-[8px] uppercase tracking-[.3em] font-black"
-                                style={{
-                                  color:
-                                    theme.public_accent,
-                                }}
-                              >
-                                Your Order
-                              </span>
-
-                              <span
-                                className="ml-auto sm:hidden text-[8px] font-bold"
-                                style={{
-                                  color:
-                                    "rgba(255,255,255,0.68)",
-                                }}
-                              >
-                                {totalItems} items
-                              </span>
-
-                            </div>
-
-
-                            <div className="mt-3 max-h-40 overflow-y-auto space-y-2 pr-1">
-
-                              {activeCart.map(
-                                (item) => (
-
-                                  <div
-                                    key={`${item.id}-${getExtraSignature(
-                                      item.selectedExtras
-                                    )}`}
-                                    className="rounded-2xl border px-3 py-2.5"
-                                    style={{
-                                      borderColor:
-                                        `${theme.public_border}65`,
-                                      background:
-                                        "rgba(255,255,255,0.035)",
-                                    }}
-                                  >
-
-                                    <div className="flex items-start justify-between gap-3">
-
-                                      <div className="min-w-0">
-
-                                        <p
-                                          className="text-[11px] font-bold"
-                                          style={{
-                                            color:
-                                              "#FFFFFF",
-                                          }}
-                                        >
-                                          {item.quantity}×{" "}
-                                          {item.name}
-                                        </p>
-
-
-                                        {item.selectedExtras.length >
-                                          0 && (
-
-                                          <div className="mt-2 space-y-1">
-
-                                            {item.selectedExtras.map(
-                                              (extra) => (
-
-                                                <div
-                                                  key={extra.id}
-                                                  className="flex items-center justify-between gap-2"
-                                                >
-
-                                                  <span
-                                                    className="text-[9px]"
-                                                    style={{
-                                                      color:
-                                                        "rgba(255,255,255,0.62)",
-                                                    }}
-                                                  >
-                                                    +{" "}
-                                                    {extra.name}
-                                                  </span>
-
-
-                                                  <div className="flex items-center gap-1">
-
-                                                    <button
-                                                      type="button"
-                                                      onClick={() =>
-                                                        changeExtraQuantity(
-                                                          item.id,
-                                                          item.selectedExtras,
-                                                          extra.id,
-                                                          -1
-                                                        )
-                                                      }
-                                                      className="w-5 h-5 rounded-full border flex items-center justify-center"
-                                                      style={{
-                                                        borderColor:
-                                                          `${theme.public_accent}45`,
-                                                        color:
-                                                          theme.public_accent,
-                                                        background:
-                                                          `${theme.public_accent}08`,
-                                                      }}
-                                                    >
-                                                      <Minus
-                                                        size={9}
-                                                      />
-                                                    </button>
-
-
-                                                    <span
-                                                      className="w-4 text-center text-[8px] font-bold"
-                                                      style={{
-                                                        color:
-                                                          "#FFFFFF",
-                                                      }}
-                                                    >
-                                                      {extra.quantity}
-                                                    </span>
-
-
-                                                    <button
-                                                      type="button"
-                                                      onClick={() =>
-                                                        changeExtraQuantity(
-                                                          item.id,
-                                                          item.selectedExtras,
-                                                          extra.id,
-                                                          1
-                                                        )
-                                                      }
-                                                      className="w-5 h-5 rounded-full border flex items-center justify-center"
-                                                      style={{
-                                                        borderColor:
-                                                          `${theme.public_accent}45`,
-                                                        color:
-                                                          theme.public_accent,
-                                                        background:
-                                                          `${theme.public_accent}08`,
-                                                      }}
-                                                    >
-                                                      <Plus
-                                                        size={9}
-                                                      />
-                                                    </button>
-
-
-                                                    <button
-                                                      type="button"
-                                                      onClick={() =>
-                                                        removeExtraFromCart(
-                                                          item.id,
-                                                          item.selectedExtras,
-                                                          extra.id
-                                                        )
-                                                      }
-                                                      className="ml-1 w-5 h-5 rounded-full border flex items-center justify-center"
-                                                      style={{
-                                                        borderColor:
-                                                          `${theme.public_border}90`,
-                                                        color:
-                                                          "rgba(255,255,255,0.62)",
-                                                      }}
-                                                    >
-                                                      <X
-                                                        size={9}
-                                                      />
-                                                    </button>
-
-                                                  </div>
-
-                                                </div>
-
-                                              )
-                                            )}
-
-                                          </div>
-
-                                        )}
-
-                                      </div>
-
-
-                                      <div className="shrink-0 text-right">
-
-                                        <p
-                                          className="text-[10px] font-black"
-                                          style={{
-                                            color:
-                                              theme.public_accent,
-                                          }}
-                                        >
-                                          {restaurant.currency}
-                                          {formatPrice(
-                                            getCartLinePrice(item) *
-                                              item.quantity
-                                          )}
-                                        </p>
-
-
-                                        <div className="flex items-center justify-end gap-1 mt-2">
-
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              decreaseQuantity(
-                                                item.id,
-                                                item.selectedExtras
-                                              )
-                                            }
-                                            className="w-6 h-6 rounded-full border flex items-center justify-center"
-                                            style={{
-                                              borderColor:
-                                                `${theme.public_accent}45`,
-                                              color:
-                                                theme.public_accent,
-                                            }}
-                                          >
-                                            <Minus size={10} />
-                                          </button>
-
-
-                                          <span
-                                            className="w-5 text-center text-[9px] font-bold"
-                                            style={{
-                                              color:
-                                                "#FFFFFF",
-                                            }}
-                                          >
-                                            {item.quantity}
-                                          </span>
-
-
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              addToCart(
-                                                item,
-                                                item.selectedExtras
-                                              )
-                                            }
-                                            className="w-6 h-6 rounded-full border flex items-center justify-center"
-                                            style={{
-                                              borderColor:
-                                                `${theme.public_accent}45`,
-                                              color:
-                                                theme.public_accent,
-                                            }}
-                                          >
-                                            <Plus size={10} />
-                                          </button>
-
-                                        </div>
-
-                                      </div>
-
-                                    </div>
-
-                                  </div>
-
-                                )
+                                  {discounted && (
+                                    <span
+                                      className="absolute top-1.5 left-1.5 rounded-lg px-2 py-0.5 text-[9px] font-black uppercase tracking-wider shadow whitespace-nowrap"
+                                      style={{
+                                        background: accentGradient,
+                                        color: buttonText,
+                                      }}
+                                    >
+                                      {discountLabel}
+                                    </span>
+                                  )}
+                                </div>
                               )}
 
-                            </div>
+                              <div className="min-w-0 flex-1 flex flex-col">
+                                <div className="flex items-start justify-between gap-2.5">
+                                  <div className="min-w-0">
+                                    {!design.show_item_images && discounted && (
+                                      <span
+                                        className="mb-1 inline-block rounded-md px-2 py-0.5 text-[9px] font-black uppercase tracking-wider"
+                                        style={{
+                                          background: accentSoftBg,
+                                          color: design.accent_color,
+                                        }}
+                                      >
+                                        {discountLabel}
+                                      </span>
+                                    )}
+                                    <h3
+                                      className={`text-base sm:text-lg leading-snug ${headingWeightClass}`}
+                                      style={{
+                                        fontFamily: headingFont,
+                                        color: design.text_color,
+                                      }}
+                                    >
+                                      {item.name}
+                                    </h3>
+                                  </div>
 
-                          </div>
-
-
-                          {/* COMMAND PANEL */}
-
-                          <div className="w-full sm:w-[260px] shrink-0">
-
-                            <div
-                              className="rounded-2xl border p-3"
-                              style={{
-                                borderColor:
-                                  `${theme.public_border}70`,
-                                background:
-                                  "rgba(255,255,255,0.035)",
-                              }}
-                            >
-
-                              <div className="flex items-center justify-between pr-10">
-
-                                <span
-                                  className="text-[8px] uppercase tracking-[.2em] font-bold"
-                                  style={{
-                                    color:
-                                      "rgba(255,255,255,0.68)",
-                                  }}
-                                >
-                                  Total
-                                </span>
-
-                                <span
-                                  className="text-xl font-black"
-                                  style={{
-                                    color:
-                                      theme.public_accent,
-                                  }}
-                                >
-                                  {restaurant.currency}
-                                  {formatPrice(totalPrice)}
-                                </span>
-
-                              </div>
-
-
-                              <div className="mt-3 flex gap-2">
-
-                                {(restaurant.phone_number ||
-                                  restaurant.mobile_number) && (
-
-                                  <a
-                                    href={`tel:${
-                                      restaurant.phone_number ||
-                                      restaurant.mobile_number ||
-                                      ""
-                                    }`}
-                                    className="shrink-0 w-11 h-11 rounded-xl border flex items-center justify-center transition-all hover:-translate-y-0.5"
-                                    style={{
-                                      borderColor:
-                                        `${theme.public_accent}45`,
-                                      color:
-                                        theme.public_accent,
-                                      background:
-                                        `${theme.public_accent}08`,
-                                    }}
+                                  <motion.div
+                                    key={`${item.id}-price-${activeSize?.id || 'base'}`}
+                                    initial={{ opacity: 0.6, y: -3 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    transition={{ duration: 0.18 }}
+                                    className="shrink-0 text-right tabular-nums"
                                   >
-                                    <Phone size={14} />
-                                  </a>
-
-                                )}
-
-                                {/* SEND TO ORDERS */}
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    const result =
-                                      await createDatabaseOrder(
-                                        'Waiter'
-                                      );
-
-                                    if (!result.success) {
-                                      alert(
-                                        result.error ||
-                                          'Could not create the order.'
-                                      );
-                                      return;
-                                    }
-
-                                    // Clear cart after successful submission
-                                    setCart([]);
-                                    setTableNumber('');
-                                    setCustomerAddress('');
-                                    setShowOrderPopup(false);
-
-                                    alert(
-                                      `Order #${result.orderNumber} has been sent to Orders.`
-                                    );
-                                  }}
-                                  className="w-full h-11 rounded-xl flex items-center justify-center gap-2 text-[9px] uppercase tracking-[.13em] font-black transition-all hover:opacity-90"
-                                  style={{
-                                    background:
-                                      `${theme.public_accent}18`,
-                                    border:
-                                      `1px solid ${theme.public_accent}60`,
-                                    color:
-                                      theme.public_accent,
-                                    boxShadow:
-                                      `0 10px 30px ${theme.public_accent}10`,
-                                  }}
-                                >
-                                  <ShoppingBag size={14} />
-                                  Send to Orders
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={handleWhatsAppOrder}
-                                  className="flex-1 h-11 rounded-xl flex items-center justify-center gap-2 text-[9px] uppercase tracking-[.13em] font-black transition-all hover:opacity-90"
-                                  style={{
-                                    background:
-                                      theme.public_accent,
-                                    color:
-                                      theme.public_button_text,
-                                    boxShadow:
-                                      `0 10px 30px ${theme.public_accent}20`,
-                                  }}
-                                >
-                                  <MessageCircle size={14} />
-                                  Order via WhatsApp
-                                </button>
-
-                              </div>
-
-                            </div>
-                            
-                            {/* ORDER TYPE */}
-
-                            <div className="mt-3">
-                              <label
-                                className="block mb-1.5 text-[8px] uppercase tracking-[.2em] font-black"
-                                style={{
-                                  color: "rgba(255,255,255,0.68)",
-                                }}
-                              >
-                                Order Type
-                              </label>
-
-                              <div
-                                className={`grid gap-2 ${
-                                  availableOrderingOptions.length === 1
-                                    ? 'grid-cols-1'
-                                    : 'grid-cols-2'
-                                }`}
-                              >
-                                {availableOrderingOptions.includes('dine_in') && (
-                                <button
-                                  type="button"
-                                  onClick={() => setOrderType('Restaurant')}
-                                  className="h-10 rounded-xl border text-[9px] uppercase tracking-[.12em] font-black transition-all"
-                                  style={{
-                                    borderColor:
-                                      orderType === 'Restaurant'
-                                        ? `${theme.public_accent}80`
-                                        : `${theme.public_border}50`,
-                                    background:
-                                      orderType === 'Restaurant'
-                                        ? `${theme.public_accent}18`
-                                        : "rgba(255,255,255,0.035)",
-                                    color:
-                                      orderType === 'Restaurant'
-                                        ? theme.public_accent
-                                        : "rgba(255,255,255,0.65)",
-                                  }}
-                                >
-                                  🍽️ Inside Restaurant
-                                </button>
-                                )}
-
-                                {availableOrderingOptions.includes('delivery') && (
-                                <button
-                                  type="button"
-                                  onClick={selectDeliveryOrderType}
-                                  className="h-10 rounded-xl border text-[9px] uppercase tracking-[.12em] font-black transition-all"
-                                  style={{
-                                    borderColor:
-                                      orderType === 'Delivery'
-                                        ? `${theme.public_accent}80`
-                                        : `${theme.public_border}50`,
-                                    background:
-                                      orderType === 'Delivery'
-                                        ? `${theme.public_accent}18`
-                                        : "rgba(255,255,255,0.035)",
-                                    color:
-                                      orderType === 'Delivery'
-                                        ? theme.public_accent
-                                        : "rgba(255,255,255,0.65)",
-                                  }}
-                                >
-                                  🏠 Delivery
-                                </button>
-                                )}
-                              </div>
-                            </div>
-
-                            {orderType === 'Delivery' && branches.length > 0 && (
-                              <div className="mt-3 rounded-xl border p-3" style={{ borderColor: `${theme.public_border}75`, background: 'rgba(255,255,255,0.035)' }}>
-                                <label htmlFor="delivery-branch" className="mb-1.5 block text-[8px] font-black uppercase tracking-[.2em]" style={{ color: 'rgba(255,255,255,0.68)' }}>
-                                  Delivery branch
-                                </label>
-                                <select
-                                  id="delivery-branch"
-                                  value={selectedBranchId}
-                                  onChange={(event) => {
-                                    setBranchManuallySelected(true);
-                                    setBranchRoutingMessage('');
-                                    setSelectedBranchId(event.target.value);
-                                  }}
-                                  className="h-10 w-full rounded-xl border px-3 text-[10px] outline-none"
-                                  style={{ background: 'rgba(255,255,255,0.045)', color: '#fff', borderColor: `${theme.public_border}75` }}
-                                >
-                                  {branches.map((branch) => (
-                                    <option key={branch.id} value={branch.id} style={{ color: '#202534' }}>
-                                      {branch.name}{branch.code ? ` · ${branch.code}` : ''}{branch.is_main ? ' · Main' : ''}
-                                    </option>
-                                  ))}
-                                </select>
-                                <p className="mt-1.5 text-[9px]" style={{ color: 'rgba(255,255,255,0.62)' }}>
-                                  {findingNearestBranch ? 'Finding the nearest branch…' : branchRoutingMessage || 'You can change the branch for this delivery.'}
-                                </p>
-                              </div>
-                            )}
-
-                            {/* ORDER DETAILS */}
-
-                            <div className="mt-3">
-
-                              {orderType === 'Restaurant' ? (
-                                <>
-                                  <label
-                                    className="block mb-1.5 text-[8px] uppercase tracking-[.2em] font-black"
-                                    style={{ color: "rgba(255,255,255,0.68)" }}
-                                  >
-                                    Table Number
-                                  </label>
-                                  <input
-                                    value={tableNumber}
-                                    onChange={(e) =>
-                                      setTableNumber(e.target.value)
-                                    }
-                                    placeholder="e.g. 2"
-                                    inputMode="numeric"
-                                    className="w-full h-10 px-3 rounded-xl border outline-none text-[10px]"
-                                    style={{
-                                      background: "rgba(255,255,255,0.045)",
-                                      color: "#FFFFFF",
-                                      borderColor: `${theme.public_border}75`,
-                                    }}
-                                  />
-                                </>
-
-                              ) : (
-                                <div className="space-y-3">
-                                  <div>
-                                    <label
-                                      className="block mb-1.5 text-[8px] uppercase tracking-[.2em] font-black"
-                                      style={{ color: "rgba(255,255,255,0.68)" }}
+                                    {discounted && (
+                                      <span
+                                        className="block text-[11px] line-through opacity-55"
+                                        style={{ color: design.muted_text_color }}
+                                      >
+                                        {restaurant.currency}
+                                        {formatPrice(originalPrice)}
+                                      </span>
+                                    )}
+                                    <span
+                                      className="text-base sm:text-lg font-black"
+                                      style={{ color: design.accent_color }}
                                     >
-                                      Full name
-                                    </label>
-                                    <input
-                                      value={customerName}
-                                      onChange={(e) =>
-                                        setCustomerName(e.target.value)
-                                      }
-                                      placeholder="Enter your full name"
-                                      required
-                                      autoComplete="name"
-                                      className="w-full h-10 px-3 rounded-xl border outline-none text-[10px]"
-                                      style={{
-                                        background: "rgba(255,255,255,0.045)",
-                                        color: "#FFFFFF",
-                                        borderColor: `${theme.public_border}75`,
-                                      }}
-                                    />
-                                  </div>
-                                  <div>
-                                    <label
-                                      className="block mb-1.5 text-[8px] uppercase tracking-[.2em] font-black"
-                                      style={{ color: "rgba(255,255,255,0.68)" }}
-                                    >
-                                      Phone number
-                                    </label>
-                                    <input
-                                      value={customerPhone}
-                                      onChange={(e) =>
-                                        setCustomerPhone(e.target.value)
-                                      }
-                                      placeholder="Enter your phone number"
-                                      type="tel"
-                                      required
-                                      autoComplete="tel"
-                                      className="w-full h-10 px-3 rounded-xl border outline-none text-[10px]"
-                                      style={{
-                                        background: "rgba(255,255,255,0.045)",
-                                        color: "#FFFFFF",
-                                        borderColor: `${theme.public_border}75`,
-                                      }}
-                                    />
-                                  </div>
-                                  <div>
-                                    <label
-                                      className="block mb-1.5 text-[8px] uppercase tracking-[.2em] font-black"
-                                      style={{ color: "rgba(255,255,255,0.68)" }}
-                                    >
-                                      Delivery address
-                                    </label>
-                                    <textarea
-                                      value={customerAddress}
-                                      onChange={(e) =>
-                                        setCustomerAddress(e.target.value)
-                                      }
-                                      placeholder="Enter your full delivery address..."
-                                      rows={3}
-                                      required
-                                      className="w-full px-3 py-2.5 rounded-xl border outline-none text-[10px] resize-none"
-                                      style={{
-                                        background: "rgba(255,255,255,0.045)",
-                                        color: "#FFFFFF",
-                                        borderColor: `${theme.public_border}75`,
-                                      }}
-                                    />
-                                  </div>
+                                      {restaurant.currency}
+                                      {formatPrice(finalPrice)}
+                                    </span>
+                                  </motion.div>
                                 </div>
 
-                              )}
+                                {item.description && (
+                                  <p
+                                    className="mt-1.5 text-xs sm:text-[13px] leading-relaxed line-clamp-2"
+                                    style={{ color: design.muted_text_color }}
+                                  >
+                                    {item.description}
+                                  </p>
+                                )}
 
+                                {/* Interactive Size Picker with spring layoutId highlight */}
+                                {sizes.length > 0 && (
+                                  <div className="mt-3 flex flex-wrap gap-1.5">
+                                    {sizes.map((size) => {
+                                      const isSelectedSize = activeSize?.id === size.id;
+                                      const sizePrice = getDiscountedPrice(item, {
+                                        id: size.id,
+                                        name: size.name,
+                                        price: Number(size.price) || 0,
+                                      });
+                                      return (
+                                        <button
+                                          key={size.id}
+                                          type="button"
+                                          onClick={() =>
+                                            setSelectedSizesByItem((prev) => ({
+                                              ...prev,
+                                              [item.id]: size.id,
+                                            }))
+                                          }
+                                          className="relative inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap tabular-nums transition-colors"
+                                          style={{
+                                            borderColor: isSelectedSize
+                                              ? design.accent_color
+                                              : design.border_color,
+                                            background: isSelectedSize
+                                              ? 'transparent'
+                                              : design.bg_color,
+                                            color: isSelectedSize
+                                              ? design.accent_color
+                                              : design.text_color,
+                                          }}
+                                        >
+                                          {isSelectedSize && (
+                                            <motion.span
+                                              layoutId={`card-size-${item.id}`}
+                                              transition={{
+                                                type: 'spring',
+                                                stiffness: 420,
+                                                damping: 32,
+                                              }}
+                                              className="absolute inset-0 rounded-[11px]"
+                                              style={{ background: accentSoftBg }}
+                                            />
+                                          )}
+                                          <span className="relative z-10">{size.name}</span>
+                                          <span className="relative z-10 opacity-80">
+                                            · {restaurant.currency}
+                                            {formatPrice(sizePrice)}
+                                          </span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+
+                                {/* Morphing Add / Quantity Stepper */}
+                                <div className="mt-auto pt-3 flex flex-wrap items-center justify-between gap-2">
+                                  <AnimatePresence mode="wait" initial={false}>
+                                    {activeSizeQty === 0 ? (
+                                      <motion.button
+                                        key="add-btn"
+                                        initial={{ opacity: 0, scale: 0.94 }}
+                                        animate={{ opacity: 1, scale: 1 }}
+                                        exit={{ opacity: 0, scale: 0.94 }}
+                                        whileTap={{ scale: 0.96 }}
+                                        transition={{ duration: 0.16 }}
+                                        type="button"
+                                        onClick={() => openExtrasSelector(item)}
+                                        className="inline-flex min-h-[38px] items-center gap-1.5 px-4 py-2 text-xs font-black whitespace-nowrap shadow-sm"
+                                        style={{
+                                          borderRadius: innerRadius,
+                                          background: accentGradient,
+                                          color: buttonText,
+                                        }}
+                                      >
+                                        <Plus className="h-3.5 w-3.5 shrink-0" />
+                                        <span>
+                                          {addons.length > 0
+                                            ? 'Customize & Add'
+                                            : activeSize
+                                            ? `Add ${activeSize.name}`
+                                            : 'Add'}
+                                        </span>
+                                      </motion.button>
+                                    ) : (
+                                      <motion.div
+                                        key="stepper-ctrl"
+                                        initial={{ opacity: 0, scale: 0.94 }}
+                                        animate={{ opacity: 1, scale: 1 }}
+                                        exit={{ opacity: 0, scale: 0.94 }}
+                                        transition={{ duration: 0.16 }}
+                                        className="flex items-center gap-2"
+                                      >
+                                        <div
+                                          className="inline-flex items-center border p-0.5"
+                                          style={{
+                                            borderRadius: innerRadius,
+                                            borderColor: `${design.accent_color}55`,
+                                            background: accentSoftBg,
+                                          }}
+                                        >
+                                          <button
+                                            type="button"
+                                            aria-label={`Remove one ${item.name}`}
+                                            onClick={() =>
+                                              decreaseQuantity(item.id, [], activeSize)
+                                            }
+                                            className="flex h-8 w-8 items-center justify-center rounded-lg transition hover:opacity-80"
+                                            style={{ color: design.accent_color }}
+                                          >
+                                            <Minus className="h-3.5 w-3.5" />
+                                          </button>
+                                          <motion.span
+                                            key={activeSizeQty}
+                                            initial={{ scale: 0.8 }}
+                                            animate={{ scale: 1 }}
+                                            className="min-w-[26px] text-center text-xs font-black tabular-nums"
+                                            style={{ color: design.text_color }}
+                                          >
+                                            {activeSizeQty}
+                                          </motion.span>
+                                          <button
+                                            type="button"
+                                            aria-label={`Add one more ${item.name}`}
+                                            onClick={() => addToCart(item, [], activeSize)}
+                                            className="flex h-8 w-8 items-center justify-center rounded-lg transition hover:opacity-80"
+                                            style={{ color: design.accent_color }}
+                                          >
+                                            <Plus className="h-3.5 w-3.5" />
+                                          </button>
+                                        </div>
+
+                                        {addons.length > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => openCustomizeModal(item)}
+                                            className="inline-flex min-h-[38px] items-center gap-1 border px-3 py-2 text-[11px] font-bold whitespace-nowrap transition hover:opacity-85"
+                                            style={{
+                                              borderRadius: innerRadius,
+                                              borderColor: design.border_color,
+                                              color: design.text_color,
+                                            }}
+                                          >
+                                            <SlidersHorizontal className="h-3 w-3 shrink-0" />
+                                            <span>Extras</span>
+                                          </button>
+                                        )}
+                                      </motion.div>
+                                    )}
+                                  </AnimatePresence>
+
+                                  {totalQty > activeSizeQty && (
+                                    <span
+                                      className="text-[11px] font-bold tabular-nums"
+                                      style={{ color: design.accent_color }}
+                                    >
+                                      {totalQty} in order
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
                             </div>
-
-
-                            {/* CLEAR ORDER */}
-
-                            <button
-                              type="button"
-                              onClick={clearCart}
-                              className="mt-2 w-full py-2 text-[8px] uppercase tracking-[.2em] font-bold transition-all hover:opacity-80"
-                              style={{
-                                color:
-                                  "rgba(255,255,255,0.58)",
-                              }}
-                            >
-                              Clear Order
-                            </button>
-
-                          </div>
-
-                        </div>
-
-                      </div>
-
+                          </motion.article>
+                        );
+                      })}
                     </div>
+                  </section>
+                );
+              })}
 
-                  ) : (
-
-                    <div className="flex justify-end">
-
-                      <button
-                        type="button"
-                        onClick={() => setShowOrderPopup(true)}
-                        className="group flex items-center gap-3 px-5 py-3.5 rounded-full border backdrop-blur-xl shadow-2xl transition-all hover:-translate-y-1"
-                        style={{
-                          background:
-                            "linear-gradient(145deg, rgba(8,11,18,0.96), rgba(16,20,30,0.94))",
-                          borderColor:
-                            `${theme.public_accent}65`,
-                          color:
-                            "#FFFFFF",
-                          boxShadow:
-                            `0 20px 60px rgba(0,0,0,.25), 0 0 35px ${theme.public_accent}10`,
-                        }}
-                      >
-
-                        <span
-                          className="w-8 h-8 rounded-full flex items-center justify-center"
-                          style={{
-                            background:
-                              `${theme.public_accent}15`,
-                            color:
-                              theme.public_accent,
-                          }}
-                        >
-                          <ShoppingBag size={14} />
-                        </span>
-
-
-                        <span
-                          className="text-[9px] uppercase tracking-[.16em] font-black"
-                          style={{
-                            color:
-                              "#FFFFFF",
-                          }}
-                        >
-                          View Order
-                        </span>
-
-
-                        <span
-                          className="text-sm font-black"
-                          style={{
-                            color:
-                              theme.public_accent,
-                          }}
-                        >
-                          {restaurant.currency}
-                          {formatPrice(totalPrice)}
-                        </span>
-
-
-                        <ChevronRight
-                          size={14}
-                          style={{
-                            color:
-                              "rgba(255,255,255,0.62)",
-                          }}
-                        />
-
-                      </button>
-
-                    </div>
-
-                  )}
-
+              {menuItems.length > 0 && matchingFilteredCount === 0 && (
+                <div
+                  className="border py-14 px-6 text-center"
+                  style={cardPresentationStyle(false)}
+                >
+                  <Search
+                    className="mx-auto h-7 w-7 opacity-40"
+                    style={{ color: design.accent_color }}
+                  />
+                  <p className="mt-3 text-base font-black">No matching dishes found</p>
+                  <p className="mt-1 text-xs" style={{ color: design.muted_text_color }}>
+                    Try another dish name, ingredient, or reset your filter.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setSelectedCategory('all');
+                    }}
+                    className="mt-4 inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-black whitespace-nowrap"
+                    style={{
+                      background: accentGradient,
+                      color: buttonText,
+                    }}
+                  >
+                    Show All Dishes
+                  </button>
                 </div>
+              )}
 
+              {menuItems.length === 0 && (
+                <div
+                  className="border py-16 text-center"
+                  style={cardPresentationStyle(false)}
+                >
+                  <UtensilsCrossed
+                    className="mx-auto h-8 w-8 opacity-40"
+                    style={{ color: design.accent_color }}
+                  />
+                  <p className="mt-3 text-base font-black">Menu is being updated</p>
+                  <p className="mt-1 text-xs" style={{ color: design.muted_text_color }}>
+                    Check back shortly for dishes.
+                  </p>
+                </div>
+              )}
+            </div>
+          </main>
+        );
+
+      case 'footer':
+        if (!design.show_footer_branding) return null;
+        return (
+          <footer
+            key="section-footer"
+            className="border-t py-12"
+            style={{
+              background: design.hero_bg_color,
+              borderColor: `${design.accent_color}28`,
+              color: getContrastText(design.hero_bg_color),
+            }}
+          >
+            <div className="max-w-7xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-5 text-center sm:text-left">
+              <div className="inline-flex items-center gap-3">
+                {restaurant.logo_url && !brokenImages['restaurant-logo'] ? (
+                  <img
+                    src={restaurant.logo_url}
+                    alt={restaurant.name}
+                    referrerPolicy="no-referrer"
+                    className="h-10 w-10 rounded-xl object-cover border"
+                    style={{ borderColor: `${design.accent_color}65` }}
+                  />
+                ) : (
+                  <div
+                    className="h-10 w-10 rounded-xl overflow-hidden border"
+                    style={{ borderColor: `${design.accent_color}65` }}
+                  >
+                    <img
+                      src="/partnerlogo-icon.png"
+                      alt="Partner"
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                )}
+                <div>
+                  <span className="block text-sm font-black tracking-wide">
+                    {restaurant.name}
+                  </span>
+                  {design.footer_note.trim() ? (
+                    <span className="block text-xs opacity-75 mt-0.5 max-w-md">
+                      {design.footer_note}
+                    </span>
+                  ) : (
+                    <span className="block text-[11px] opacity-65">
+                      Freshly prepared digital dining menu
+                    </span>
+                  )}
+                </div>
               </div>
-            )}
 
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                {restaurant.instagram_url && (
+                  <a
+                    href={restaurant.instagram_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="Instagram"
+                    className="inline-flex h-9 items-center gap-1 rounded-xl border px-3 text-xs font-bold opacity-85 hover:opacity-100 transition whitespace-nowrap"
+                    style={{ borderColor: `${design.accent_color}45` }}
+                  >
+                    <span>Instagram</span>
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </a>
+                )}
+                {restaurant.facebook_url && (
+                  <a
+                    href={restaurant.facebook_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="Facebook"
+                    className="inline-flex h-9 items-center gap-1 rounded-xl border px-3 text-xs font-bold opacity-85 hover:opacity-100 transition whitespace-nowrap"
+                    style={{ borderColor: `${design.accent_color}45` }}
+                  >
+                    <span>Facebook</span>
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </a>
+                )}
+                {restaurant.website_url && (
+                  <a
+                    href={
+                      restaurant.website_url.startsWith('http')
+                        ? restaurant.website_url
+                        : `https://${restaurant.website_url}`
+                    }
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="Website"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl border opacity-80 hover:opacity-100 transition"
+                    style={{ borderColor: `${design.accent_color}45` }}
+                  >
+                    <Globe className="h-4 w-4" />
+                  </a>
+                )}
+                <span className="text-xs opacity-65 pl-1">
+                  Powered by Partner
+                </span>
+              </div>
+            </div>
+          </footer>
+        );
 
-            {/* ==================================================
-                FOOTER
-            ================================================== */}
+      default:
+        return null;
+    }
+  };
 
-            <footer
-              className="relative overflow-hidden border-t"
+  return (
+    <MotionConfig reducedMotion="user">
+      <div
+        className="relative min-h-screen overflow-x-clip"
+        style={{
+          background: design.bg_color,
+          color: design.text_color,
+          fontFamily: 'var(--font-public-sans), system-ui, sans-serif',
+        }}
+      >
+        {/* ==================================================
+            SCROLL PROGRESS RIBBON (GPU COMPOSITED)
+        ================================================== */}
+        <motion.div
+          aria-hidden="true"
+          style={{
+            scaleX: smoothProgress,
+            background: accentGradient,
+          }}
+          className="fixed top-0 inset-x-0 z-[95] h-[3px] origin-left will-change-transform"
+        />
+
+        {/* Ambient floating glow layers across the page when lively/cinematic */}
+        {isLively && (
+          <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+            <motion.div
+              animate={{ x: [0, 30, -20, 0], y: [0, 40, -15, 0] }}
+              transition={{ duration: 22, repeat: Infinity, ease: 'easeInOut' }}
+              className="absolute top-1/3 -left-32 h-80 w-80 rounded-full blur-[130px] opacity-[0.09] will-change-transform"
+              style={{ background: design.accent_color }}
+            />
+            <motion.div
+              animate={{ x: [0, -28, 22, 0], y: [0, -35, 25, 0] }}
+              transition={{ duration: 26, repeat: Infinity, ease: 'easeInOut' }}
+              className="absolute bottom-1/4 -right-32 h-96 w-96 rounded-full blur-[140px] opacity-[0.08] will-change-transform"
+              style={{ background: design.secondary_accent_color }}
+            />
+          </div>
+        )}
+
+        {/* ==================================================
+            TRANSIENT ORDER TOAST
+        ================================================== */}
+        <AnimatePresence>
+          {orderNotice && (
+            <motion.div
+              initial={{ opacity: 0, y: -20, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -18, scale: 0.96 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+              className="fixed top-4 left-1/2 -translate-x-1/2 z-[90] w-[min(calc(100vw-2rem),460px)]"
+            >
+              <div
+                className="flex items-center gap-3 rounded-2xl border px-4 py-3.5 shadow-2xl backdrop-blur-xl"
+                style={{
+                  background: design.surface_color,
+                  borderColor:
+                    orderNotice.type === 'success' ? design.accent_color : '#EF4444',
+                  color: design.text_color,
+                }}
+              >
+                {orderNotice.type === 'success' ? (
+                  <CheckCircle2 className="h-5 w-5 shrink-0" style={{ color: design.accent_color }} />
+                ) : (
+                  <AlertCircle className="h-5 w-5 shrink-0 text-red-500" />
+                )}
+                <p className="flex-1 text-xs sm:text-sm font-bold leading-snug">
+                  {orderNotice.message}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setOrderNotice(null)}
+                  className="rounded-lg p-1 opacity-60 hover:opacity-100"
+                  aria-label="Dismiss notification"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* ==================================================
+            FEEDBACK FLOATING WIDGET
+        ================================================== */}
+        {restaurant?.email && (
+          <div
+            className={`fixed right-4 sm:right-6 z-40 flex flex-col items-end gap-3 transition-all ${
+              activeCart.length > 0 && !showOrderPopup ? 'bottom-22 sm:bottom-24' : 'bottom-5 sm:bottom-6'
+            }`}
+          >
+            <AnimatePresence>
+              {showFeedback && (
+                <motion.div
+                  initial={{ opacity: 0, y: 14, scale: 0.95 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 12, scale: 0.95 }}
+                  transition={{ type: 'spring', stiffness: 340, damping: 28 }}
+                  className="w-[min(calc(100vw-2rem),350px)] rounded-3xl border p-5 shadow-2xl backdrop-blur-xl"
+                  style={{
+                    background: design.surface_color,
+                    borderColor: design.border_color,
+                    color: design.text_color,
+                  }}
+                >
+                  <div className="mb-3 flex items-start justify-between gap-4">
+                    <div>
+                      <p
+                        className="text-[10px] font-black uppercase tracking-[0.18em]"
+                        style={{ color: design.accent_color }}
+                      >
+                        Guest Feedback
+                      </p>
+                      <h2 className="mt-1 text-base font-black">How was your experience?</h2>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowFeedback(false)}
+                      aria-label="Close feedback"
+                      className="rounded-full p-1.5 opacity-60 hover:opacity-100"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <form onSubmit={handleFeedbackSubmit}>
+                    <textarea
+                      value={feedback}
+                      onChange={(event) => {
+                        setFeedback(event.target.value);
+                        setFeedbackSent(false);
+                      }}
+                      required
+                      rows={3}
+                      placeholder="Share your feedback with us..."
+                      className="w-full resize-none rounded-2xl border px-3.5 py-2.5 text-sm outline-none"
+                      style={{
+                        background: design.bg_color,
+                        borderColor: design.border_color,
+                        color: design.text_color,
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-black uppercase tracking-[0.12em] whitespace-nowrap"
+                      style={{
+                        background: accentGradient,
+                        color: buttonText,
+                      }}
+                    >
+                      <Mail className="h-4 w-4 shrink-0" />
+                      {feedbackSent ? 'Opening email app' : 'Send feedback'}
+                    </button>
+                  </form>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <motion.button
+              whileHover={{ y: -2 }}
+              whileTap={{ scale: 0.96 }}
+              type="button"
+              onClick={() => setShowFeedback((current) => !current)}
+              className="inline-flex items-center gap-2 rounded-full border px-4 py-2.5 text-xs font-black shadow-xl backdrop-blur-md whitespace-nowrap"
               style={{
-                background:
-                  theme.public_hero_background,
-                borderColor:
-                  `${theme.public_accent}20`,
+                background: `${design.surface_color}EE`,
+                borderColor: design.border_color,
+                color: design.text_color,
               }}
             >
+              <MessageCircle className="h-4 w-4 shrink-0" style={{ color: design.accent_color }} />
+              <span>Feedback</span>
+            </motion.button>
+          </div>
+        )}
 
-              {/* AMBIENT GLOW */}
+        {/* ==================================================
+            DYNAMIC DRAG-AND-DROP SECTION STACK
+        ================================================== */}
+        {design.section_order.map((sec) => renderSection(sec))}
 
-              <div
-                className="pointer-events-none absolute left-1/2 top-0 w-[500px] h-[300px] -translate-x-1/2 rounded-full blur-[130px]"
+        {/* ==================================================
+            PERSONALIZE MODAL (SIZE + EXTRAS + SAUCES)
+        ================================================== */}
+        <AnimatePresence>
+          {selectedExtrasItem && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-sm sm:p-4"
+            >
+              <motion.div
+                initial={{ y: 36, opacity: 0, scale: 0.97 }}
+                animate={{ y: 0, opacity: 1, scale: 1 }}
+                exit={{ y: 32, opacity: 0, scale: 0.97 }}
+                transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+                className="relative w-full max-w-lg rounded-t-3xl sm:rounded-3xl border overflow-hidden shadow-2xl"
                 style={{
-                  background:
-                    `${theme.public_accent}12`,
+                  background: design.surface_color,
+                  borderColor: design.border_color,
+                  color: design.text_color,
                 }}
-              />
-
-
-              {/* TOP LINE */}
-
-              <div
-                className="absolute top-0 left-1/2 -translate-x-1/2 w-32 h-px"
-                style={{
-                  background:
-                    `linear-gradient(90deg, transparent, ${theme.public_accent}, transparent)`,
-                }}
-              />
-
-
-              <div className="relative z-10 max-w-7xl mx-auto px-6 py-20">
-
-                <div className="text-center">
-
-
-                  {/* LOGO */}
-
-                  <div className="relative inline-flex">
-
-                    <div
-                      className="absolute inset-[-15px] rounded-full border nova-orbit"
-                      style={{
-                        borderColor:
-                          `${theme.public_accent}30`,
-                        borderTopColor:
-                          `${theme.public_accent}90`,
-                      }}
-                    />
-
-                    <div
-                      className="relative w-14 h-14 rounded-full overflow-hidden flex items-center justify-center border"
-                      style={{
-                        borderColor: `${theme.public_accent}80`,
-                        boxShadow: `0 0 40px ${theme.public_accent}20`,
-                      }}
-                    >
-                      <img
-                        src="/partnerlogo-icon.png"
-                        alt="Partner"
-                        className="h-full w-full object-cover"
-                      />
-
+              >
+                <div
+                  className="flex items-start justify-between gap-4 border-b p-5 sm:p-6"
+                  style={{ borderColor: design.border_color }}
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    {design.show_item_images &&
+                      selectedExtrasItem.image_url &&
+                      !brokenImages[selectedExtrasItem.id] && (
+                        <img
+                          src={selectedExtrasItem.image_url}
+                          alt={selectedExtrasItem.name}
+                          referrerPolicy="no-referrer"
+                          className="h-14 w-14 rounded-2xl object-cover border shrink-0"
+                          style={{ borderColor: design.border_color }}
+                        />
+                      )}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 mb-1">
+                        <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: design.accent_color }} />
+                        <span
+                          className="text-[10px] font-black uppercase tracking-[0.2em]"
+                          style={{ color: design.accent_color }}
+                        >
+                          Customize Dish
+                        </span>
+                      </div>
+                      <h3
+                        className="text-xl sm:text-2xl font-black truncate"
+                        style={{ fontFamily: headingFont }}
+                      >
+                        {selectedExtrasItem.name}
+                      </h3>
                     </div>
-
                   </div>
 
-
-                  {/* BRAND */}
-
-                  <p
-                    className="mt-7 text-[11px] tracking-[.45em] font-black"
-                    style={{
-                      color: "#FFFFFF",
-                      textShadow:
-                        `0 0 20px ${theme.public_accent}18`,
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedExtrasItem(null);
+                      setSelectedExtras({});
                     }}
-                  >
-                    Partner
-                  </p>
-
-
-                  {/* DESCRIPTION */}
-
-                  <p
-                    className="mt-3 text-[9px] uppercase tracking-[.25em] font-medium"
+                    className="h-9 w-9 shrink-0 rounded-xl border flex items-center justify-center"
                     style={{
-                      color:
-                        "rgba(255,255,255,0.70)",
+                      borderColor: design.border_color,
+                      background: design.bg_color,
                     }}
+                    aria-label="Close customization modal"
                   >
-                    Digital dining experience
-                  </p>
-
-
-                  {/* DIVIDER */}
-
-                  <div className="flex items-center justify-center gap-3 my-8">
-
-                    <span
-                      className="w-12 h-px"
-                      style={{
-                        background:
-                          `${theme.public_accent}55`,
-                      }}
-                    />
-
-                    <span
-                      className="w-1.5 h-1.5 rounded-full"
-                      style={{
-                        background:
-                          theme.public_accent,
-                        boxShadow:
-                          `0 0 10px ${theme.public_accent}`,
-                      }}
-                    />
-
-                    <span
-                      className="w-12 h-px"
-                      style={{
-                        background:
-                          `${theme.public_accent}55`,
-                      }}
-                    />
-
-                  </div>
-
-
-                  {/* POWERED BY */}
-
-                  <p
-                    className="text-[8px] uppercase tracking-[.22em] font-medium"
-                    style={{
-                      color:
-                        "rgba(255,255,255,0.58)",
-                    }}
-                  >
-                    Powered by{" "}
-                    <span
-                      style={{
-                        color: "#FFFFFF",
-                        fontWeight: 800,
-                      }}
-                    >
-                      Novera Labs
-                    </span>
-                  </p>
-
+                    <X className="h-4 w-4" />
+                  </button>
                 </div>
 
-              </div>
+                <div className="max-h-[58svh] overflow-y-auto p-5 sm:p-6 space-y-6">
+                  {modalSizesList.length > 0 && (
+                    <div>
+                      <p className="text-xs font-black uppercase tracking-[0.16em] mb-3 opacity-70">
+                        Choose Size
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {modalSizesList.map((size) => {
+                          const isSelected = modalSizeId === size.id;
+                          const sizePrice = getDiscountedPrice(selectedExtrasItem, {
+                            id: size.id,
+                            name: size.name,
+                            price: Number(size.price) || 0,
+                          });
 
-            </footer>
+                          return (
+                            <button
+                              key={size.id}
+                              type="button"
+                              onClick={() => setModalSizeId(size.id)}
+                              className="flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition"
+                              style={{
+                                borderColor: isSelected
+                                  ? design.accent_color
+                                  : design.border_color,
+                                background: isSelected
+                                  ? accentSoftBg
+                                  : design.bg_color,
+                              }}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border"
+                                  style={{
+                                    borderColor: isSelected
+                                      ? design.accent_color
+                                      : design.border_color,
+                                    background: isSelected ? design.accent_color : 'transparent',
+                                    color: buttonText,
+                                  }}
+                                >
+                                  {isSelected && <Check className="h-2.5 w-2.5" />}
+                                </span>
+                                <span className="text-sm font-black truncate">{size.name}</span>
+                              </div>
+                              <span
+                                className="text-sm font-black tabular-nums shrink-0"
+                                style={{ color: design.accent_color }}
+                              >
+                                {restaurant.currency}
+                                {formatPrice(sizePrice)}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
-    </div>
+                  {modalExtraAddons.length > 0 && (
+                    <div>
+                      <p className="text-xs font-black uppercase tracking-[0.16em] mb-3 opacity-70">
+                        Extras
+                      </p>
+                      <div className="space-y-2.5">
+                        {modalExtraAddons.map((extra) => {
+                          const qty = selectedExtras[extra.id] || 0;
+                          return (
+                            <div
+                              key={extra.id}
+                              className="flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 transition"
+                              style={{
+                                borderColor:
+                                  qty > 0 ? design.accent_color : design.border_color,
+                                background:
+                                  qty > 0 ? accentSoftBg : design.bg_color,
+                              }}
+                            >
+                              <div className="min-w-0">
+                                <p className="text-sm font-bold truncate">{extra.name}</p>
+                                <p className="text-xs font-semibold opacity-70 tabular-nums">
+                                  +{restaurant.currency}
+                                  {formatPrice(Number(extra.price || 0))}
+                                </p>
+                              </div>
+
+                              <div
+                                className="flex items-center gap-1 rounded-xl border p-0.5 shrink-0"
+                                style={{
+                                  borderColor: design.border_color,
+                                  background: design.surface_color,
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  disabled={qty === 0}
+                                  onClick={() => decreaseSelectedExtra(extra.id)}
+                                  className="h-8 w-8 rounded-lg flex items-center justify-center disabled:opacity-30"
+                                  style={{ color: design.accent_color }}
+                                >
+                                  <Minus className="h-3.5 w-3.5" />
+                                </button>
+                                <span className="w-6 text-center text-xs font-black tabular-nums">
+                                  {qty}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => increaseSelectedExtra(extra.id)}
+                                  className="h-8 w-8 rounded-lg flex items-center justify-center"
+                                  style={{ color: design.accent_color }}
+                                >
+                                  <Plus className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {modalSauceAddons.length > 0 && (
+                    <div>
+                      <p className="text-xs font-black uppercase tracking-[0.16em] mb-3 opacity-70">
+                        Sauces
+                      </p>
+                      <div className="space-y-2.5">
+                        {modalSauceAddons.map((sauce) => {
+                          const qty = selectedExtras[sauce.id] || 0;
+                          return (
+                            <div
+                              key={sauce.id}
+                              className="flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 transition"
+                              style={{
+                                borderColor:
+                                  qty > 0 ? design.accent_color : design.border_color,
+                                background:
+                                  qty > 0 ? accentSoftBg : design.bg_color,
+                              }}
+                            >
+                              <div className="min-w-0">
+                                <p className="text-sm font-bold truncate">{sauce.name}</p>
+                                <p className="text-xs font-semibold opacity-70 tabular-nums">
+                                  {Number(sauce.price || 0) > 0
+                                    ? `+${restaurant.currency}${formatPrice(Number(sauce.price))}`
+                                    : 'Included'}
+                                </p>
+                              </div>
+
+                              <div
+                                className="flex items-center gap-1 rounded-xl border p-0.5 shrink-0"
+                                style={{
+                                  borderColor: design.border_color,
+                                  background: design.surface_color,
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  disabled={qty === 0}
+                                  onClick={() => decreaseSelectedExtra(sauce.id)}
+                                  className="h-8 w-8 rounded-lg flex items-center justify-center disabled:opacity-30"
+                                  style={{ color: design.accent_color }}
+                                >
+                                  <Minus className="h-3.5 w-3.5" />
+                                </button>
+                                <span className="w-6 text-center text-xs font-black tabular-nums">
+                                  {qty}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => increaseSelectedExtra(sauce.id)}
+                                  className="h-8 w-8 rounded-lg flex items-center justify-center"
+                                  style={{ color: design.accent_color }}
+                                >
+                                  <Plus className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  className="border-t p-5 sm:p-6"
+                  style={{
+                    borderColor: design.border_color,
+                    background: design.bg_color,
+                  }}
+                >
+                  {(() => {
+                    const chosenSize = getActiveSizeForItem(selectedExtrasItem, modalSizeId);
+                    const baseItemPrice = getDiscountedPrice(selectedExtrasItem, chosenSize);
+                    const extrasSum = modalAddonsList.reduce(
+                      (sum, extra) =>
+                        sum + Number(extra.price || 0) * Number(selectedExtras[extra.id] || 0),
+                      0
+                    );
+                    const unitTotal = baseItemPrice + extrasSum;
+
+                    return (
+                      <div className="flex items-center justify-between mb-4">
+                        <span className="text-xs font-bold uppercase tracking-[0.16em] opacity-70">
+                          Item Total
+                        </span>
+                        <span
+                          className="text-xl font-black tabular-nums"
+                          style={{ color: design.accent_color }}
+                        >
+                          {restaurant.currency}
+                          {formatPrice(unitTotal)}
+                        </span>
+                      </div>
+                    );
+                  })()}
+
+                  <div className="flex gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedExtrasItem(null);
+                        setSelectedExtras({});
+                      }}
+                      className="flex-1 min-h-[44px] rounded-xl border px-4 py-2.5 text-xs font-black uppercase tracking-wider whitespace-nowrap"
+                      style={{
+                        borderColor: design.border_color,
+                        background: design.surface_color,
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={confirmSelectedExtras}
+                      className="flex-1 min-h-[44px] rounded-xl px-4 py-2.5 text-xs font-black uppercase tracking-wider whitespace-nowrap shadow-md"
+                      style={{
+                        background: accentGradient,
+                        color: buttonText,
+                      }}
+                    >
+                      Add to Order
+                    </button>
+                  </div>
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* ==================================================
+            COLLAPSED FLOATING CART BAR
+        ================================================== */}
+        <AnimatePresence>
+          {activeCart.length > 0 && !showOrderPopup && (
+            <motion.div
+              initial={{ y: 80, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 80, opacity: 0 }}
+              transition={{ type: 'spring', stiffness: 340, damping: 28 }}
+              className="fixed bottom-4 inset-x-4 z-50 flex justify-center pointer-events-none"
+            >
+              <motion.button
+                key={`float-cart-${totalItems}`}
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.985 }}
+                type="button"
+                onClick={() => setShowOrderPopup(true)}
+                className="pointer-events-auto flex w-full max-w-md items-center justify-between gap-4 rounded-2xl px-4 py-3.5 shadow-2xl"
+                style={{
+                  background: accentGradient,
+                  color: buttonText,
+                  boxShadow: `0 18px 42px -10px ${design.accent_color}90`,
+                }}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <motion.span
+                    key={`badge-${totalItems}`}
+                    initial={{ scale: 0.7 }}
+                    animate={{ scale: 1 }}
+                    transition={{ type: 'spring', stiffness: 500, damping: 20 }}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-black/15 text-xs font-black tabular-nums"
+                  >
+                    {totalItems}
+                  </motion.span>
+                  <span className="text-sm font-black whitespace-nowrap">View Your Order</span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-base font-black tabular-nums whitespace-nowrap">
+                    {restaurant.currency}
+                    {formatPrice(grandTotal)}
+                  </span>
+                  <ChevronRight className="h-4 w-4 shrink-0" />
+                </div>
+              </motion.button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* ==================================================
+            SPACIOUS SLIDE-OVER CART & ORDER DRAWER
+        ================================================== */}
+        <AnimatePresence>
+          {activeCart.length > 0 && showOrderPopup && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-[70] flex items-end sm:items-stretch sm:justify-end bg-black/60 backdrop-blur-sm"
+              onClick={() => setShowOrderPopup(false)}
+            >
+              <motion.div
+                initial={{ y: 40, opacity: 0 }}
+                animate={{ y: 0, opacity: 1 }}
+                exit={{ y: 40, opacity: 0 }}
+                transition={{ type: 'spring', stiffness: 340, damping: 32 }}
+                onClick={(e) => e.stopPropagation()}
+                className="flex w-full sm:max-w-[440px] max-h-[92svh] sm:max-h-screen sm:h-full flex-col rounded-t-3xl sm:rounded-none sm:rounded-l-3xl border shadow-2xl overflow-hidden"
+                style={{
+                  background: design.surface_color,
+                  borderColor: design.border_color,
+                  color: design.text_color,
+                }}
+              >
+                <div
+                  className="flex items-center justify-between gap-3 border-b px-5 py-4 shrink-0"
+                  style={{ borderColor: design.border_color }}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      className="flex h-9 w-9 items-center justify-center rounded-xl"
+                      style={{
+                        background: accentSoftBg,
+                        color: design.accent_color,
+                      }}
+                    >
+                      <ShoppingBag className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <h2 className="text-base font-black leading-tight">Your Order</h2>
+                      <p className="text-xs opacity-65 tabular-nums">
+                        {totalItems} {totalItems === 1 ? 'item' : 'items'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowOrderPopup(false)}
+                    aria-label="Close order drawer"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl border transition"
+                    style={{
+                      borderColor: design.border_color,
+                      background: design.bg_color,
+                    }}
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-5 space-y-5">
+                  <div className="space-y-3">
+                    {activeCart.map((item) => {
+                      const sig = getCartLineSignature(item.selectedSize, item.selectedExtras);
+                      return (
+                        <div
+                          key={`${item.id}-${sig}`}
+                          className="rounded-2xl border p-3.5"
+                          style={{
+                            borderColor: design.border_color,
+                            background: design.bg_color,
+                          }}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-black leading-snug">
+                                {item.name}
+                                {item.selectedSize && (
+                                  <span
+                                    className="ml-1.5 inline-block rounded-md px-1.5 py-0.5 text-[11px] font-bold"
+                                    style={{
+                                      background: accentSoftBg,
+                                      color: design.accent_color,
+                                    }}
+                                  >
+                                    {item.selectedSize.name}
+                                  </span>
+                                )}
+                              </p>
+
+                              {item.selectedExtras.length > 0 && (
+                                <div className="mt-2 space-y-1.5">
+                                  {item.selectedExtras.map((extra) => (
+                                    <div
+                                      key={extra.id}
+                                      className="flex items-center justify-between gap-2 text-xs"
+                                    >
+                                      <span className="opacity-75 truncate">+ {extra.name}</span>
+                                      <div className="flex items-center gap-1 shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            changeExtraQuantity(
+                                              item.id,
+                                              item.selectedSize,
+                                              item.selectedExtras,
+                                              extra.id,
+                                              -1
+                                            )
+                                          }
+                                          className="h-6 w-6 rounded-lg border flex items-center justify-center"
+                                          style={{
+                                            borderColor: design.border_color,
+                                            color: design.accent_color,
+                                          }}
+                                        >
+                                          <Minus className="h-3 w-3" />
+                                        </button>
+                                        <span className="w-4 text-center text-[11px] font-bold tabular-nums">
+                                          {extra.quantity}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            changeExtraQuantity(
+                                              item.id,
+                                              item.selectedSize,
+                                              item.selectedExtras,
+                                              extra.id,
+                                              1
+                                            )
+                                          }
+                                          className="h-6 w-6 rounded-lg border flex items-center justify-center"
+                                          style={{
+                                            borderColor: design.border_color,
+                                            color: design.accent_color,
+                                          }}
+                                        >
+                                          <Plus className="h-3 w-3" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            removeExtraFromCart(
+                                              item.id,
+                                              item.selectedSize,
+                                              item.selectedExtras,
+                                              extra.id
+                                            )
+                                          }
+                                          className="ml-0.5 h-6 w-6 rounded-lg border flex items-center justify-center opacity-60 hover:opacity-100"
+                                          style={{ borderColor: design.border_color }}
+                                        >
+                                          <X className="h-3 w-3" />
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="shrink-0 text-right">
+                              <p
+                                className="text-sm font-black tabular-nums"
+                                style={{ color: design.accent_color }}
+                              >
+                                {restaurant.currency}
+                                {formatPrice(getCartLinePrice(item) * item.quantity)}
+                              </p>
+
+                              <div
+                                className="mt-2 inline-flex items-center rounded-xl border p-0.5"
+                                style={{
+                                  borderColor: design.border_color,
+                                  background: design.surface_color,
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    decreaseQuantity(
+                                      item.id,
+                                      item.selectedExtras,
+                                      item.selectedSize
+                                    )
+                                  }
+                                  className="h-7 w-7 rounded-lg flex items-center justify-center"
+                                  style={{ color: design.accent_color }}
+                                >
+                                  <Minus className="h-3 w-3" />
+                                </button>
+                                <span className="w-6 text-center text-xs font-black tabular-nums">
+                                  {item.quantity}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    addToCart(item, item.selectedExtras, item.selectedSize)
+                                  }
+                                  className="h-7 w-7 rounded-lg flex items-center justify-center"
+                                  style={{ color: design.accent_color }}
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div>
+                    <p className="text-xs font-black uppercase tracking-[0.16em] mb-2.5 opacity-70">
+                      Order Type
+                    </p>
+                    <div
+                      className={`grid gap-2.5 ${
+                        availableOrderingOptions.length > 1 ? 'grid-cols-2' : 'grid-cols-1'
+                      }`}
+                    >
+                      {availableOrderingOptions.includes('dine_in') && (
+                        <button
+                          type="button"
+                          onClick={() => setOrderType('Restaurant')}
+                          className="flex min-h-[42px] items-center justify-center gap-2 rounded-xl border px-3 text-xs font-black whitespace-nowrap transition"
+                          style={{
+                            borderColor:
+                              orderType === 'Restaurant'
+                                ? design.accent_color
+                                : design.border_color,
+                            background:
+                              orderType === 'Restaurant' ? accentSoftBg : design.bg_color,
+                            color:
+                              orderType === 'Restaurant'
+                                ? design.accent_color
+                                : design.text_color,
+                          }}
+                        >
+                          <UtensilsCrossed className="h-3.5 w-3.5 shrink-0" />
+                          <span>Inside Restaurant</span>
+                        </button>
+                      )}
+
+                      {availableOrderingOptions.includes('delivery') && (
+                        <button
+                          type="button"
+                          onClick={selectDeliveryOrderType}
+                          className="flex min-h-[42px] items-center justify-center gap-2 rounded-xl border px-3 text-xs font-black whitespace-nowrap transition"
+                          style={{
+                            borderColor:
+                              orderType === 'Delivery'
+                                ? design.accent_color
+                                : design.border_color,
+                            background:
+                              orderType === 'Delivery' ? accentSoftBg : design.bg_color,
+                            color:
+                              orderType === 'Delivery'
+                                ? design.accent_color
+                                : design.text_color,
+                          }}
+                        >
+                          <Truck className="h-3.5 w-3.5 shrink-0" />
+                          <span>Delivery</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {orderType === 'Delivery' && branches.length > 0 && (
+                    <div
+                      className="rounded-2xl border p-3.5"
+                      style={{
+                        borderColor: design.border_color,
+                        background: design.bg_color,
+                      }}
+                    >
+                      <label
+                        htmlFor="delivery-branch"
+                        className="mb-1.5 block text-xs font-bold opacity-75"
+                      >
+                        Delivery branch
+                      </label>
+                      <select
+                        id="delivery-branch"
+                        value={selectedBranchId}
+                        onChange={(event) => {
+                          setBranchManuallySelected(true);
+                          setBranchRoutingMessage('');
+                          setSelectedBranchId(event.target.value);
+                        }}
+                        className="h-10 w-full rounded-xl border px-3 text-sm font-semibold outline-none"
+                        style={{
+                          background: design.surface_color,
+                          color: design.text_color,
+                          borderColor: design.border_color,
+                        }}
+                      >
+                        {branches.map((branch) => (
+                          <option key={branch.id} value={branch.id}>
+                            {branch.name}
+                            {branch.code ? ` · ${branch.code}` : ''}
+                            {branch.is_main ? ' · Main' : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-1.5 text-[11px] opacity-65">
+                        {findingNearestBranch
+                          ? 'Finding nearest branch…'
+                          : branchRoutingMessage || 'Select your preferred delivery branch.'}
+                      </p>
+                    </div>
+                  )}
+
+                  {orderType === 'Restaurant' ? (
+                    <div>
+                      <label className="block mb-1.5 text-xs font-bold opacity-75">
+                        Table Number
+                      </label>
+                      <input
+                        value={tableNumber}
+                        onChange={(e) => setTableNumber(e.target.value)}
+                        placeholder="e.g. Table 4"
+                        inputMode="numeric"
+                        className="w-full h-11 px-3.5 rounded-xl border outline-none text-sm"
+                        style={{
+                          background: design.bg_color,
+                          color: design.text_color,
+                          borderColor: design.border_color,
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <div>
+                        <label className="block mb-1.5 text-xs font-bold opacity-75">
+                          Full Name
+                        </label>
+                        <input
+                          value={customerName}
+                          onChange={(e) => setCustomerName(e.target.value)}
+                          placeholder="Enter your full name"
+                          autoComplete="name"
+                          className="w-full h-11 px-3.5 rounded-xl border outline-none text-sm"
+                          style={{
+                            background: design.bg_color,
+                            color: design.text_color,
+                            borderColor: design.border_color,
+                          }}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block mb-1.5 text-xs font-bold opacity-75">
+                          Phone Number
+                        </label>
+                        <input
+                          value={customerPhone}
+                          onChange={(e) => setCustomerPhone(e.target.value)}
+                          placeholder="Enter your phone number"
+                          type="tel"
+                          autoComplete="tel"
+                          className="w-full h-11 px-3.5 rounded-xl border outline-none text-sm"
+                          style={{
+                            background: design.bg_color,
+                            color: design.text_color,
+                            borderColor: design.border_color,
+                          }}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block mb-1.5 text-xs font-bold opacity-75">
+                          Delivery Address
+                        </label>
+                        <textarea
+                          value={customerAddress}
+                          onChange={(e) => setCustomerAddress(e.target.value)}
+                          placeholder="Street, building, floor, and notes..."
+                          rows={2}
+                          className="w-full px-3.5 py-2.5 rounded-xl border outline-none text-sm resize-none"
+                          style={{
+                            background: design.bg_color,
+                            color: design.text_color,
+                            borderColor: design.border_color,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Drawer Footer — Single-line, spacious, unclipped buttons */}
+                <div
+                  className="shrink-0 border-t px-5 py-4 space-y-3"
+                  style={{
+                    borderColor: design.border_color,
+                    background: design.bg_color,
+                  }}
+                >
+                  <div className="space-y-1 text-xs">
+                    {activeDeliveryFee > 0 && (
+                      <>
+                        <div className="flex items-center justify-between opacity-75">
+                          <span>Subtotal</span>
+                          <span className="font-bold tabular-nums">
+                            {restaurant.currency}
+                            {formatPrice(totalPrice)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between opacity-75">
+                          <span>Delivery Fee</span>
+                          <span className="font-bold tabular-nums">
+                            {restaurant.currency}
+                            {formatPrice(activeDeliveryFee)}
+                          </span>
+                        </div>
+                      </>
+                    )}
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="text-sm font-black">Total</span>
+                      <span
+                        className="text-xl font-black tabular-nums"
+                        style={{ color: design.accent_color }}
+                      >
+                        {restaurant.currency}
+                        {formatPrice(grandTotal)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {restaurant.whatsapp_number && (
+                      <button
+                        type="button"
+                        disabled={submittingOrder}
+                        onClick={handleWhatsAppOrder}
+                        className="w-full min-h-[46px] rounded-xl px-4 py-3 flex items-center justify-center gap-2 text-sm font-black whitespace-nowrap shadow-lg transition hover:opacity-95 active:scale-[0.99] disabled:opacity-50"
+                        style={{
+                          background: accentGradient,
+                          color: buttonText,
+                        }}
+                      >
+                        <MessageCircle className="h-4 w-4 shrink-0" />
+                        <span>
+                          {submittingOrder ? 'Placing Order…' : 'Order via WhatsApp'}
+                        </span>
+                      </button>
+                    )}
+
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        disabled={submittingOrder}
+                        onClick={handleSendToOrders}
+                        className="flex-1 min-h-[44px] rounded-xl border px-4 py-2.5 flex items-center justify-center gap-2 text-xs sm:text-sm font-black whitespace-nowrap transition hover:opacity-90 disabled:opacity-50"
+                        style={{
+                          background: accentSoftBg,
+                          borderColor: `${design.accent_color}65`,
+                          color: design.accent_color,
+                        }}
+                      >
+                        <ShoppingBag className="h-4 w-4 shrink-0" />
+                        <span>Send to Orders</span>
+                      </button>
+
+                      {(restaurant.phone_number || restaurant.mobile_number) && (
+                        <a
+                          href={`tel:${
+                            restaurant.phone_number || restaurant.mobile_number || ''
+                          }`}
+                          aria-label="Call restaurant"
+                          className="shrink-0 min-h-[44px] rounded-xl border px-3.5 py-2.5 inline-flex items-center justify-center gap-1.5 text-xs font-bold whitespace-nowrap transition hover:opacity-80"
+                          style={{
+                            borderColor: design.border_color,
+                            background: design.surface_color,
+                            color: design.text_color,
+                          }}
+                        >
+                          <Phone className="h-4 w-4 shrink-0" style={{ color: design.accent_color }} />
+                          <span>Call</span>
+                        </a>
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={clearCart}
+                    className="w-full py-1.5 text-center text-xs font-bold opacity-60 hover:opacity-100 transition"
+                  >
+                    Clear Order
+                  </button>
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </MotionConfig>
   );
 }

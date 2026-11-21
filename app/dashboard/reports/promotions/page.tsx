@@ -286,7 +286,10 @@ export default function PromotionsReportPage() {
   }, [period, customFrom, customTo]);
 
   useEffect(() => {
-    void loadReport();
+    const timer = window.setTimeout(() => {
+      void loadReport();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [loadReport]);
 
   /*

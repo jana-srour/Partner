@@ -7,7 +7,6 @@ export type LiveSyncEventDetail = {
 };
 
 const EVENT_NAME = 'nova-restaurant-live-sync';
-const STORAGE_KEY_PREFIX = 'nova-restaurant-live-sync:';
 const REALTIME_EVENT_NAME = 'restaurant-sync';
 
 const getRealtimeTopic = (restaurantId: string) =>
@@ -27,7 +26,10 @@ export type RestaurantRealtimeTable =
   | 'restaurant_qr_designs'
   | 'restaurant_price_adjustment_history'
   | 'menu_item_pricing_history'
-  | 'restaurant_themes';
+  | 'restaurant_themes'
+  | 'restaurant_ad_banners'
+  | 'menu_item_sizes'
+  | 'public_menu_designs';
 
 type RestaurantRealtimeOptions = {
   restaurantId: string;
@@ -74,31 +76,44 @@ export function subscribeRestaurantRealtime(
       if (!disposed) void onChange();
     }, debounceMs);
   };
-  const id = typeof crypto !== 'undefined' && crypto.randomUUID
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const id =
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   let channel = supabase.channel(`${name}-${restaurantId}-${id}`);
 
   if (includeRestaurant) {
-    channel = channel.on('postgres_changes', {
-      event: '*', schema: 'public', table: 'restaurants', filter: `id=eq.${restaurantId}`,
-    }, refresh);
+    channel = channel.on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'restaurants',
+        filter: `id=eq.${restaurantId}`,
+      },
+      refresh
+    );
   }
 
   for (const table of new Set(tables)) {
-    channel = channel.on('postgres_changes', {
-      event: '*',
-      schema: 'public',
-      table,
-      ...(unfilteredTables.includes(table)
-        ? {}
-        : { filter: `restaurant_id=eq.${restaurantId}` }),
-    }, refresh);
+    channel = channel.on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table,
+        ...(unfilteredTables.includes(table)
+          ? {}
+          : { filter: `restaurant_id=eq.${restaurantId}` }),
+      },
+      refresh
+    );
   }
 
   channel.subscribe((status) => {
     onStatus?.(status);
   });
+
   return () => {
     disposed = true;
     if (timer) clearTimeout(timer);
@@ -118,9 +133,7 @@ export function notifyRestaurantSync(restaurantId: string, source = 'local') {
   };
 
   try {
-    window.dispatchEvent(
-      new CustomEvent(EVENT_NAME, { detail })
-    );
+    window.dispatchEvent(new CustomEvent(EVENT_NAME, { detail }));
   } catch {
     // Ignore unsupported browser event dispatch.
   }
@@ -133,15 +146,6 @@ export function notifyRestaurantSync(restaurantId: string, source = 'local') {
     }
   } catch {
     // Ignore unsupported broadcast channels.
-  }
-
-  try {
-    window.localStorage.setItem(
-      `${STORAGE_KEY_PREFIX}${restaurantId}`,
-      String(detail.timestamp)
-    );
-  } catch {
-    // Ignore storage errors in private browsing or restricted environments.
   }
 }
 
@@ -162,18 +166,7 @@ export function subscribeRestaurantSync(
     }
   };
 
-  const handleStorage = (event: StorageEvent) => {
-    if (event.key === `${STORAGE_KEY_PREFIX}${restaurantId}`) {
-      callback({
-        restaurantId,
-        source: 'storage',
-        timestamp: Number(event.newValue ?? Date.now()),
-      });
-    }
-  };
-
   window.addEventListener(EVENT_NAME, handleEvent);
-  window.addEventListener('storage', handleStorage);
 
   let channel: BroadcastChannel | null = null;
 
@@ -192,7 +185,6 @@ export function subscribeRestaurantSync(
 
   return () => {
     window.removeEventListener(EVENT_NAME, handleEvent);
-    window.removeEventListener('storage', handleStorage);
 
     if (channel) {
       channel.onmessage = null;
@@ -203,8 +195,7 @@ export function subscribeRestaurantSync(
 
 /**
  * Sends a confirmed mutation to other open application sessions immediately.
- * Database changes are still subscribed to above, so this is an acceleration
- * path rather than a replacement for the authoritative Postgres event.
+ * Database changes are still subscribed to via Supabase Postgres Changes.
  */
 export function notifyRestaurantRealtimeSync(
   supabase: SupabaseClient,

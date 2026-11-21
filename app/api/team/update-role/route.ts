@@ -277,7 +277,7 @@ export async function POST(req: Request) {
       name: string;
     } | null = null;
 
-    let positionError: any = null;
+    let positionError: { message?: string } | null = null;
 
     // ---------------------------------------------------------
     // OPTION 1:
@@ -444,7 +444,7 @@ export async function POST(req: Request) {
       member:
         updatedMember,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error(
       'UPDATE TEAM MEMBER POSITION ERROR:',
       error
@@ -453,8 +453,9 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         error:
-          error?.message ||
-          'Internal server error.',
+          error instanceof Error
+            ? error.message
+            : 'Internal server error.',
       },
       { status: 500 }
     );

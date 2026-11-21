@@ -15,7 +15,9 @@ import { subscribeRestaurantRealtime } from '@/lib/live-sync';
 import { DashboardLoader } from '@/app/dashboard/components/dashboard-loader';
 import { PlanRequired } from '@/app/dashboard/components/plan-required';
 import {
+  getTeamMemberLimit,
   subscriptionAllows,
+  teamLimitReached,
   type BillingPlan,
   type SubscriptionStatus,
 } from '@/lib/billing/plans';
@@ -51,6 +53,7 @@ interface TeamPosition {
   can_view_dashboard: boolean;
   can_view_reports: boolean;
   can_manage_qr_studio: boolean;
+  can_manage_public_menu_studio?: boolean;
   can_manage_branches: boolean;
 }
 
@@ -108,10 +111,15 @@ export default function TeamPage() {
   const [subscriptionStatus, setSubscriptionStatus] =
     useState<SubscriptionStatus | null>(null);
 
-  const proMemberLimitReached =
-    planCode === 'pro' &&
-    subscriptionStatus === 'active' &&
-    members.length >= 3;
+  const activeMemberLimit =
+    planCode && subscriptionStatus === 'active'
+      ? getTeamMemberLimit(planCode)
+      : null;
+
+  const memberLimitReached =
+    planCode && subscriptionStatus === 'active'
+      ? teamLimitReached(planCode, members.length)
+      : false;
 
   const [managingMember, setManagingMember] =
     useState<TeamMember | null>(null);
@@ -152,6 +160,12 @@ export default function TeamPage() {
   const [editingPermissions, setEditingPermissions] =
     useState<TeamPosition | null>(null);
 
+  const [pendingDeleteMember, setPendingDeleteMember] =
+    useState<TeamMember | null>(null);
+
+  const [pendingDeletePosition, setPendingDeletePosition] =
+    useState<TeamPosition | null>(null);
+
   const [permissionValues, setPermissionValues] =
     useState({
       can_view_dashboard: true,
@@ -162,6 +176,7 @@ export default function TeamPage() {
       can_manage_team: false,
       can_manage_settings: false,
       can_manage_qr_studio: false,
+      can_manage_public_menu_studio: false,
       can_manage_branches: false,
     });
 
@@ -828,9 +843,6 @@ export default function TeamPage() {
         text:
           'Team member name updated successfully.',
       });
-
-      if (restaurantId) {
-      }
     } catch (error: unknown) {
       setMessage({
         type: 'error',
@@ -922,9 +934,6 @@ export default function TeamPage() {
         text:
           'Team member password reset successfully.',
       });
-
-      if (restaurantId) {
-      }
     } catch (error: unknown) {
       setMessage({
         type: 'error',
@@ -939,23 +948,22 @@ export default function TeamPage() {
   // DELETE TEAM MEMBER
   // =========================================================
 
-  const handleDeleteMember = async () => {
+  const handleDeleteMember = () => {
+    if (!managingMember || !restaurantId) {
+      return;
+    }
+    setPendingDeleteMember(managingMember);
+  };
+
+  const confirmDeleteMember = async () => {
     if (
-      !managingMember ||
+      !pendingDeleteMember ||
       !restaurantId
     ) {
       return;
     }
 
-    const confirmed =
-      window.confirm(
-        `Are you sure you want to permanently remove ${managingMember.name || managingMember.email} from this restaurant?`
-      );
-
-    if (!confirmed) {
-      return;
-    }
-
+    const targetMember = pendingDeleteMember;
     setDeletingMember(true);
     setMessage(null);
 
@@ -988,7 +996,7 @@ export default function TeamPage() {
 
           body: JSON.stringify({
             memberUserId:
-              managingMember.user_id,
+              targetMember.user_id,
             restaurantId,
           }),
         }
@@ -1011,10 +1019,11 @@ export default function TeamPage() {
         currentMembers.filter(
           (member) =>
             member.user_id !==
-            managingMember.user_id
+            targetMember.user_id
         )
       );
 
+      setPendingDeleteMember(null);
       setManagingMember(null);
       setEditName('');
       setEditRole('');
@@ -1025,7 +1034,6 @@ export default function TeamPage() {
         text:
           'Team member removed successfully.',
       });
-
     } catch (error: unknown) {
       setMessage({
         type: 'error',
@@ -1125,9 +1133,6 @@ export default function TeamPage() {
         text:
           `"${positionName}" position added successfully.`,
       });
-
-      if (restaurantId) {
-      }
     } catch (error: unknown) {
       setMessage({
         type: 'error',
@@ -1265,9 +1270,6 @@ export default function TeamPage() {
         text:
           `Position renamed to "${newName}".`,
       });
-
-      if (restaurantId) {
-      }
     } catch (error: unknown) {
       setMessage({
         type: 'error',
@@ -1286,17 +1288,13 @@ export default function TeamPage() {
   // DELETE POSITION
   // =========================================================
 
-  const handleDeletePosition = async (
-    position: TeamPosition
-  ) => {
-    const confirmed =
-      window.confirm(
-        `Delete the "${position.name}" position?\n\nThis position can only be deleted if no team member is currently assigned to it.`
-      );
+  const handleDeletePosition = (position: TeamPosition) => {
+    setPendingDeletePosition(position);
+  };
 
-    if (!confirmed) {
-      return;
-    }
+  const confirmDeletePosition = async () => {
+    const position = pendingDeletePosition;
+    if (!position) return;
 
     setDeletingPositionId(position.id);
     setMessage(null);
@@ -1362,14 +1360,13 @@ export default function TeamPage() {
         );
       }
 
+      setPendingDeletePosition(null);
+
       setMessage({
         type: 'success',
         text:
           `"${position.name}" position deleted.`,
       });
-
-      if (restaurantId) {
-      }
     } catch (error: unknown) {
       setMessage({
         type: 'error',
@@ -1417,6 +1414,8 @@ export default function TeamPage() {
 
       can_manage_qr_studio:
         position.can_manage_qr_studio ?? false,
+      can_manage_public_menu_studio:
+        position.can_manage_public_menu_studio ?? false,
       can_manage_branches:
         branchFeatureAllowed && (position.can_manage_branches ?? false),
     });
@@ -1547,7 +1546,7 @@ export default function TeamPage() {
     return (
       <PlanRequired
         featureName="Team Management"
-        requiredPlan="Pro"
+        requiredPlan="Starter, Pro, or Enterprise"
       />
     );
   }
@@ -1824,7 +1823,9 @@ export default function TeamPage() {
                   color: 'color-mix(in srgb, var(--portal-text) 50%, transparent)',
                 }}
               >
-                accounts
+                {activeMemberLimit !== null
+                  ? `/ ${activeMemberLimit} max (owner + ${Math.max(0, activeMemberLimit - 1)})`
+                  : 'accounts (unlimited)'}
               </span>
             </div>
           </div>
@@ -2456,7 +2457,7 @@ export default function TeamPage() {
                   )}
                 </div>
 
-                {proMemberLimitReached ? (
+                {memberLimitReached ? (
                   <div
                     className="mt-6 rounded-2xl border p-4"
                     style={{
@@ -2464,9 +2465,15 @@ export default function TeamPage() {
                       borderColor: 'var(--portal-border)',
                     }}
                   >
-                    <p className="text-sm font-bold">Pro plan member limit reached</p>
-                    <p className="mt-1 text-xs leading-5" style={{ color: 'var(--portal-text)', opacity: 0.5 }}>
-                      Upgrade to Enterprise to add more workspace accounts.
+                    <p className="text-sm font-bold">
+                      {planCode === 'starter'
+                        ? 'Starter plan member limit reached'
+                        : 'Pro plan member limit reached'}
+                    </p>
+                    <p className="mt-1 text-xs leading-5" style={{ color: 'var(--portal-text)', opacity: 0.65 }}>
+                      {planCode === 'starter'
+                        ? 'Starter supports the owner and 1 additional person (2 accounts total). Upgrade to Pro (owner + 4) or Enterprise (unlimited) to add more team members.'
+                        : 'Pro supports the owner and 4 additional persons (5 accounts total). Upgrade to Enterprise for unlimited team members.'}
                     </p>
                   </div>
                 ) : positions.length === 0 ? (
@@ -3830,6 +3837,48 @@ export default function TeamPage() {
                     />
                   </label>
 
+                  {/* PUBLIC MENU STUDIO */}
+
+                  <label
+                    className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border p-4 transition-colors"
+                    style={{
+                      background: 'var(--portal-background)',
+                      borderColor: 'var(--portal-border)',
+                    }}
+                  >
+                    <div className="min-w-0">
+                      <p
+                        className="text-sm font-bold"
+                        style={{ color: 'var(--portal-text)' }}
+                      >
+                        Public Menu Studio
+                      </p>
+
+                      <p
+                        className="mt-0.5 text-[11px]"
+                        style={{
+                          color: 'var(--portal-text)',
+                          opacity: 0.5,
+                        }}
+                      >
+                        Design and customize the public storefront menu layout and appearance.
+                      </p>
+                    </div>
+
+                    <input
+                      type="checkbox"
+                      checked={permissionValues.can_manage_public_menu_studio}
+                      onChange={(e) =>
+                        setPermissionValues((prev) => ({
+                          ...prev,
+                          can_manage_public_menu_studio: e.target.checked,
+                        }))
+                      }
+                      className="h-4 w-4 shrink-0 cursor-pointer"
+                      style={{ accentColor: 'var(--portal-accent)' }}
+                    />
+                  </label>
+
                   {/* ORDERS */}
 
                   <label
@@ -4066,6 +4115,126 @@ export default function TeamPage() {
           </div>
         </footer>
 
+        {/* ===================================================== */}
+        {/* IN-APP CONFIRM DELETE MEMBER MODAL */}
+        {/* ===================================================== */}
+
+        {pendingDeleteMember && (
+          <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
+            <button
+              type="button"
+              aria-label="Close confirmation"
+              onClick={() => setPendingDeleteMember(null)}
+              className="absolute inset-0 cursor-default"
+              style={{
+                background: 'color-mix(in srgb, var(--portal-text) 48%, transparent)',
+                backdropFilter: 'blur(6px)',
+              }}
+            />
+            <div
+              className="relative w-full max-w-md rounded-[24px] border p-6 shadow-2xl"
+              style={{
+                background: 'var(--portal-surface)',
+                color: 'var(--portal-text)',
+                borderColor: 'var(--portal-border)',
+              }}
+            >
+              <p className="text-[10px] font-black uppercase tracking-[0.16em]" style={{ color: '#A85C4A' }}>
+                Confirm Removal
+              </p>
+              <h3 className="mt-1 text-lg font-black">
+                Remove {pendingDeleteMember.name || pendingDeleteMember.email}?
+              </h3>
+              <p className="mt-2 text-xs leading-relaxed opacity-70">
+                This will permanently remove their access from this restaurant workspace.
+              </p>
+              <div className="mt-5 flex gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPendingDeleteMember(null)}
+                  className="nova-button flex-1 rounded-xl border py-2.5 text-xs font-bold"
+                  style={{
+                    background: 'var(--portal-background)',
+                    borderColor: 'var(--portal-border)',
+                    color: 'var(--portal-text)',
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingMember}
+                  onClick={confirmDeleteMember}
+                  className="flex-1 rounded-xl py-2.5 text-xs font-black text-white disabled:opacity-50"
+                  style={{ background: '#A85C4A' }}
+                >
+                  {deletingMember ? 'Removing...' : 'Remove Member'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ===================================================== */}
+        {/* IN-APP CONFIRM DELETE POSITION MODAL */}
+        {/* ===================================================== */}
+
+        {pendingDeletePosition && (
+          <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
+            <button
+              type="button"
+              aria-label="Close confirmation"
+              onClick={() => setPendingDeletePosition(null)}
+              className="absolute inset-0 cursor-default"
+              style={{
+                background: 'color-mix(in srgb, var(--portal-text) 48%, transparent)',
+                backdropFilter: 'blur(6px)',
+              }}
+            />
+            <div
+              className="relative w-full max-w-md rounded-[24px] border p-6 shadow-2xl"
+              style={{
+                background: 'var(--portal-surface)',
+                color: 'var(--portal-text)',
+                borderColor: 'var(--portal-border)',
+              }}
+            >
+              <p className="text-[10px] font-black uppercase tracking-[0.16em]" style={{ color: '#A85C4A' }}>
+                Confirm Deletion
+              </p>
+              <h3 className="mt-1 text-lg font-black">
+                Delete &ldquo;{pendingDeletePosition.name}&rdquo; position?
+              </h3>
+              <p className="mt-2 text-xs leading-relaxed opacity-70">
+                This position can only be deleted if no team member is currently assigned to it.
+              </p>
+              <div className="mt-5 flex gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPendingDeletePosition(null)}
+                  className="nova-button flex-1 rounded-xl border py-2.5 text-xs font-bold"
+                  style={{
+                    background: 'var(--portal-background)',
+                    borderColor: 'var(--portal-border)',
+                    color: 'var(--portal-text)',
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingPositionId === pendingDeletePosition.id}
+                  onClick={confirmDeletePosition}
+                  className="flex-1 rounded-xl py-2.5 text-xs font-black text-white disabled:opacity-50"
+                  style={{ background: '#A85C4A' }}
+                >
+                  {deletingPositionId === pendingDeletePosition.id ? 'Deleting...' : 'Delete Position'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
       </main>
 
       <style jsx global>{`
@@ -4085,6 +4254,98 @@ export default function TeamPage() {
           animation: novaTeamIn 0.35s ease-out;
         }
 
+        .nova-button,
+        .nova-primary,
+        .nova-danger {
+          transition:
+            background-color 160ms ease,
+            border-color 160ms ease,
+            color 160ms ease,
+            box-shadow 160ms ease,
+            transform 160ms ease,
+            opacity 160ms ease;
+        }
+
+        .nova-button:hover:not(:disabled) {
+          border-color: var(--portal-accent) !important;
+          color: var(--portal-accent) !important;
+          background: var(--portal-accent-soft) !important;
+          box-shadow: 0 3px 10px
+            color-mix(in srgb, var(--portal-accent) 10%, transparent);
+        }
+
+        .nova-button:active:not(:disabled) {
+          transform: translateY(1px);
+          box-shadow: none;
+        }
+
+        .nova-primary:hover:not(:disabled) {
+          background: color-mix(
+            in srgb,
+            var(--portal-accent) 88%,
+            var(--portal-text)
+          ) !important;
+          box-shadow: 0 4px 12px
+            color-mix(in srgb, var(--portal-accent) 18%, transparent);
+          transform: translateY(-1px);
+        }
+
+        .nova-primary:active:not(:disabled) {
+          transform: translateY(1px);
+          box-shadow: none;
+        }
+
+        .nova-danger:hover:not(:disabled) {
+          background: color-mix(
+            in srgb,
+            #A85C4A 7%,
+            var(--portal-background)
+          ) !important;
+          border-color: color-mix(
+            in srgb,
+            #A85C4A 50%,
+            var(--portal-border)
+          ) !important;
+          box-shadow: 0 3px 10px
+            color-mix(in srgb, #A85C4A 10%, transparent);
+        }
+
+        .nova-danger:active:not(:disabled) {
+          transform: translateY(1px);
+          box-shadow: none;
+        }
+
+        .nova-button:disabled,
+        .nova-primary:disabled,
+        .nova-danger:disabled {
+          cursor: not-allowed;
+          opacity: 0.45;
+          transform: none !important;
+          box-shadow: none !important;
+        }
+
+        input::placeholder,
+        textarea::placeholder {
+          color: color-mix(
+            in srgb,
+            var(--portal-text) 38%,
+            transparent
+          );
+        }
+
+        select option {
+          background: var(--portal-surface);
+          color: var(--portal-text);
+        }
+
+        @media (max-width: 640px) {
+          .nova-button:hover:not(:disabled),
+          .nova-primary:hover:not(:disabled),
+          .nova-danger:hover:not(:disabled) {
+            transform: none;
+          }
+        }
+
         @media (prefers-reduced-motion: reduce) {
           *,
           *::before,
@@ -4100,117 +4361,3 @@ export default function TeamPage() {
     </div>
   );
 }
-
-<style jsx global>{`
-  /* ===================================================== */
-  /* PARTNER BUTTON SYSTEM */
-  /* ===================================================== */
-
-  .nova-button,
-  .nova-primary,
-  .nova-danger {
-    transition:
-      background-color 160ms ease,
-      border-color 160ms ease,
-      color 160ms ease,
-      box-shadow 160ms ease,
-      transform 160ms ease,
-      opacity 160ms ease;
-  }
-
-  /* SECONDARY BUTTON */
-
-  .nova-button:hover:not(:disabled) {
-    border-color: var(--portal-accent) !important;
-    color: var(--portal-accent) !important;
-    background: var(--portal-accent-soft) !important;
-    box-shadow: 0 3px 10px
-      color-mix(in srgb, var(--portal-accent) 10%, transparent);
-  }
-
-  .nova-button:active:not(:disabled) {
-    transform: translateY(1px);
-    box-shadow: none;
-  }
-
-  /* PRIMARY BUTTON */
-
-  .nova-primary:hover:not(:disabled) {
-    background: color-mix(
-      in srgb,
-      var(--portal-accent) 88%,
-      var(--portal-text)
-    ) !important;
-
-    box-shadow: 0 4px 12px
-      color-mix(in srgb, var(--portal-accent) 18%, transparent);
-
-    transform: translateY(-1px);
-  }
-
-  .nova-primary:active:not(:disabled) {
-    transform: translateY(1px);
-    box-shadow: none;
-  }
-
-  /* DANGER BUTTON */
-
-  .nova-danger:hover:not(:disabled) {
-    background: color-mix(
-      in srgb,
-      #A85C4A 7%,
-      var(--portal-background)
-    ) !important;
-
-    border-color: color-mix(
-      in srgb,
-      #A85C4A 50%,
-      var(--portal-border)
-    ) !important;
-
-    box-shadow: 0 3px 10px
-      color-mix(in srgb, #A85C4A 10%, transparent);
-  }
-
-  .nova-danger:active:not(:disabled) {
-    transform: translateY(1px);
-    box-shadow: none;
-  }
-
-  /* DISABLED */
-
-  .nova-button:disabled,
-  .nova-primary:disabled,
-  .nova-danger:disabled {
-    cursor: not-allowed;
-    opacity: 0.45;
-    transform: none !important;
-    box-shadow: none !important;
-  }
-
-  /* INPUTS */
-
-  input::placeholder,
-  textarea::placeholder {
-    color: color-mix(
-      in srgb,
-      var(--portal-text) 38%,
-      transparent
-    );
-  }
-
-  select option {
-    background: var(--portal-surface);
-    color: var(--portal-text);
-  }
-
-  /* MOBILE */
-
-  @media (max-width: 640px) {
-    .nova-button:hover:not(:disabled),
-    .nova-primary:hover:not(:disabled),
-    .nova-danger:hover:not(:disabled) {
-      transform: none;
-    }
-  }
-`}</style>

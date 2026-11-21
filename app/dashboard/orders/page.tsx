@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Calendar,
   CheckCircle2,
@@ -291,7 +292,7 @@ export default function OrdersPage() {
   const loadEditableMenu = useCallback(async (id: string) => {
     const { data, error: menuError } = await supabase
       .from('menu_items')
-      .select('id, name, price, menu_item_extras(id, name, price, is_available)')
+      .select('id, name, price, menu_item_extras(id, type, name, price, is_available)')
       .eq('restaurant_id', id)
       .eq('is_available', true)
       .order('name', { ascending: true });
@@ -305,8 +306,8 @@ export default function OrdersPage() {
       id: item.id,
       name: item.name,
       price: Number(item.price) || 0,
-      extras: ((item.menu_item_extras || []) as Array<{ id: string; name: string; price: number; is_available: boolean }>)
-        .filter((extra) => extra.is_available)
+      extras: ((item.menu_item_extras || []) as Array<{ id: string; type?: string; name: string; price: number; is_available: boolean }>)
+        .filter((extra) => extra.is_available && extra.type !== 'size')
         .map((extra) => ({ id: extra.id, name: extra.name, price: Number(extra.price) || 0 })),
     })));
   }, []);
@@ -824,7 +825,7 @@ export default function OrdersPage() {
   const allDateKeys = useMemo(() => groupedOrders.map((g) => g.dateKey), [groupedOrders]);
 
   if (loading) return <DashboardLoader />;
-  if (!planAllowed) return <PlanRequired featureName="Orders Management" requiredPlan="Pro" />;
+  if (!planAllowed) return <PlanRequired featureName="Orders Management" requiredPlan="Pro or Enterprise" />;
 
   return (
     <div
@@ -1223,10 +1224,14 @@ export default function OrdersPage() {
                       className="p-4 space-y-4 border-t"
                       style={{ borderColor: 'var(--portal-border)' }}
                     >
-                      {group.orders.map((order) => (
-                        <article
+                      {group.orders.map((order, orderIdx) => (
+                        <motion.article
                           key={order.id}
-                          className="rounded-2xl border p-4 transition-all hover:border-black/30"
+                          initial={{ opacity: 0, y: 10 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.22, delay: Math.min(orderIdx * 0.03, 0.18) }}
+                          whileHover={{ y: -2 }}
+                          className="rounded-2xl border p-4 transition-colors hover:border-black/30"
                           style={{
                             borderColor: 'var(--portal-border)',
                             background: 'var(--portal-background)',
@@ -1356,9 +1361,9 @@ export default function OrdersPage() {
 
                           {/* Order Items List */}
                           <div className="mt-3.5 space-y-1.5 pt-3 border-t" style={{ borderColor: 'var(--portal-border)' }}>
-                            {order.items.map((item) => (
+                            {order.items.map((item, idx) => (
                               <div
-                                key={`${order.id}-${item.name}`}
+                                key={`${order.id}-${item.name}-${idx}`}
                                 className="flex justify-between rounded-xl border px-3 py-1.5 text-xs font-medium"
                                 style={{
                                   borderColor: 'var(--portal-border)',
@@ -1377,7 +1382,7 @@ export default function OrdersPage() {
                               </div>
                             ))}
                           </div>
-                        </article>
+                        </motion.article>
                       ))}
                     </div>
                   )}

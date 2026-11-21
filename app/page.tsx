@@ -163,7 +163,7 @@ export default function Home() {
                 href="/signup"
                 className="group flex w-full items-center justify-center gap-2 rounded-2xl bg-[#B08D57] px-7 py-4 text-sm font-black text-[#0A0908] shadow-[0_0_45px_rgba(176,141,87,0.18)] transition hover:bg-[#C4A66F] hover:shadow-[0_0_55px_rgba(176,141,87,0.28)] sm:w-auto"
               >
-                Start your 7-day trial
+                Start your 15-day free trial
                 <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
               </Link>
 
@@ -176,7 +176,7 @@ export default function Home() {
             </div>
 
             <p className="mt-4 text-xs text-white/35">
-              Explore the full platform for seven days. Choose a paid plan later from Billing.
+              Explore the full platform free for 15 days. Choose a paid plan later from Billing.
             </p>
 
             {/* TRUST */}
@@ -559,7 +559,7 @@ export default function Home() {
             {[
               {
                 question: "Can I try the platform before choosing a paid plan?",
-                answer: "Yes. New restaurants start with a seven-day trial. Your account is created first; you can review and choose a plan from Billing in the workspace.",
+                answer: "Yes. New restaurants start with a 15-day free trial. Your account is created first; you can review and choose a plan from Billing in the workspace.",
               },
               {
                 question: "Can I change plans later?",
@@ -571,7 +571,7 @@ export default function Home() {
               },
               {
                 question: "Does every staff member need an account?",
-                answer: "Team access is included with Pro for up to three workspace accounts, including the owner. Enterprise supports unlimited accounts.",
+                answer: "Starter includes 2 accounts (the owner and 1 team member). Pro supports 5 accounts (the owner and 4 team members). Enterprise includes unlimited workspace accounts.",
               },
             ].map((item) => (
               <details key={item.question} className="group py-5">

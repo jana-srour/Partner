@@ -158,7 +158,8 @@ export const restaurantThemeOptions = Object.values(restaurantThemePresets).map(
   palette: theme,
 }));
 
-export const defaultRestaurantTheme: RestaurantTheme = restaurantThemePresets['novera-blue'];
+export const defaultRestaurantTheme: RestaurantTheme =
+  restaurantThemePresets['novera-blue'];
 
 export function getRestaurantThemeById(themeId?: string | null): RestaurantTheme {
   if (themeId && restaurantThemePresets[themeId as RestaurantThemeId]) {
@@ -193,9 +194,7 @@ export function normalizeRestaurantTheme(
   ] as const;
 
   const hasCompletePalette = paletteKeys.every(
-    (key) =>
-      typeof raw[key] === 'string' &&
-      raw[key]?.trim()
+    (key) => typeof raw[key] === 'string' && raw[key]?.trim()
   );
 
   if (!hasCompletePalette) {
@@ -206,7 +205,6 @@ export function normalizeRestaurantTheme(
     paletteKeys.map((key) => [key, raw[key]])
   ) as Omit<RestaurantTheme, 'theme_id'>;
 
-  // Match the saved palette to one of the predefined themes.
   const matchingPreset = Object.values(restaurantThemePresets).find((preset) =>
     paletteKeys.every(
       (key) => preset[key].toLowerCase() === palette[key].toLowerCase()
@@ -214,72 +212,16 @@ export function normalizeRestaurantTheme(
   );
 
   if (matchingPreset) {
-    return {
-      ...matchingPreset,
-    };
+    return { ...matchingPreset };
   }
 
-  // If the database contains a custom palette,
-  // preserve it instead of throwing it away.
   return {
     theme_id: 'novera-blue',
     ...palette,
   };
 }
 
-export function setStoredRestaurantTheme(
-  restaurantId: string,
-  theme: RestaurantTheme
-) {
-  if (typeof window === 'undefined') {
-    return;
-  }
-
-  window.localStorage.setItem(
-    `nova-theme-${restaurantId}`,
-    JSON.stringify(theme)
-  );
-}
-
-export function resetStoredRestaurantTheme(
-  restaurantId: string
-) {
-  if (typeof window === 'undefined') {
-    return;
-  }
-
-  window.localStorage.removeItem(
-    `nova-theme-${restaurantId}`
-  );
-}
-
-export function getStoredRestaurantTheme(
-  restaurantId: string
-): RestaurantTheme | null {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-
-  try {
-    const raw = window.localStorage.getItem(
-      `nova-theme-${restaurantId}`
-    );
-
-    if (!raw) {
-      return null;
-    }
-
-    return normalizeRestaurantTheme(
-      JSON.parse(raw)
-    );
-  } catch {
-    return null;
-  }
-}
-
-export function applyRestaurantTheme(
-  theme: RestaurantTheme
-) {
+export function applyRestaurantTheme(theme: RestaurantTheme) {
   if (typeof document === 'undefined') {
     return;
   }
@@ -319,24 +261,21 @@ export async function loadRestaurantTheme(
   supabase: SupabaseClient,
   restaurantId: string
 ): Promise<RestaurantTheme> {
-  try {
-    const { data, error } = await supabase
-      .from('restaurant_themes')
-      .select('*')
-      .eq('restaurant_id', restaurantId)
-      .maybeSingle();
-
-    if (!error && data) {
-      const theme = normalizeRestaurantTheme(data as Partial<RestaurantTheme>);
-      setStoredRestaurantTheme(restaurantId, theme);
-      return theme;
-    }
-  } catch (error) {
-    console.error('Restaurant theme load failed:', error);
+  if (!restaurantId) {
+    return { ...defaultRestaurantTheme };
   }
 
-  const stored = getStoredRestaurantTheme(restaurantId);
-  return stored || { ...defaultRestaurantTheme };
+  const { data, error } = await supabase
+    .from('restaurant_themes')
+    .select('*')
+    .eq('restaurant_id', restaurantId)
+    .maybeSingle();
+
+  if (!error && data) {
+    return normalizeRestaurantTheme(data as Partial<RestaurantTheme>);
+  }
+
+  return { ...defaultRestaurantTheme };
 }
 
 export async function saveRestaurantTheme(
@@ -344,34 +283,19 @@ export async function saveRestaurantTheme(
   restaurantId: string,
   theme: RestaurantTheme
 ) {
-  const {
-    theme_id,
-    ...palette
-  } = theme;
+  const { theme_id: _themeId, ...palette } = theme;
+  void _themeId;
 
   const payload = {
     restaurant_id: restaurantId,
     ...palette,
   };
 
-  setStoredRestaurantTheme(restaurantId, theme);
-
-  try {
-    const result = await supabase
-      .from('restaurant_themes')
-      .upsert(payload, { onConflict: 'restaurant_id' })
-      .select()
-      .single();
-
-    return result;
-  } catch (error) {
-    console.error('Theme save failed:', error);
-
-    return {
-      data: payload,
-      error: null,
-    };
-  }
+  return supabase
+    .from('restaurant_themes')
+    .upsert(payload, { onConflict: 'restaurant_id' })
+    .select()
+    .single();
 }
 
 export function subscribeRestaurantTheme(
@@ -379,6 +303,10 @@ export function subscribeRestaurantTheme(
   restaurantId: string,
   onChange: (theme: RestaurantTheme) => void
 ) {
+  if (!restaurantId) {
+    return () => {};
+  }
+
   const channelName = `restaurant-theme-${restaurantId}-${crypto.randomUUID()}`;
 
   const channel = supabase
@@ -401,6 +329,6 @@ export function subscribeRestaurantTheme(
   channel.subscribe();
 
   return () => {
-    supabase.removeChannel(channel);
+    void supabase.removeChannel(channel);
   };
 }

@@ -1,9 +1,21 @@
 ﻿'use client';
 
 import { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
 import { notifyRestaurantRealtimeSync, subscribeRestaurantRealtime } from '@/lib/live-sync';
 import { logMenuItemPricingChange, roundPrice } from '@/lib/pricing-audit';
+import {
+  loadMenuBanners,
+  saveMenuBanners,
+  defaultMenuBannerConfig,
+  type MenuBannerConfig,
+  type MenuBannerSlide,
+} from '@/lib/menu-banners';
+import {
+  loadFallbackMenuSizes,
+  saveFallbackMenuItemSizes,
+} from '@/lib/menu-sizes';
 import { AccessRestricted } from '@/app/dashboard/components/access-restricted';
 import { DashboardLoader } from '@/app/dashboard/components/dashboard-loader';
 import { PlanRequired } from '@/app/dashboard/components/plan-required';
@@ -30,6 +42,12 @@ import {
   Tag,
   Percent,
   DollarSign,
+  Megaphone,
+  ArrowUp,
+  ArrowDown,
+  Ruler,
+  Sparkles,
+  Palette,
 } from 'lucide-react';
 
 interface Category {
@@ -67,7 +85,7 @@ interface MenuBranch {
 interface MenuExtra {
   id: string;
   menu_item_id: string;
-  type: 'extra' | 'sauce';
+  type: 'extra' | 'sauce' | 'size';
   name: string;
   price: number;
   is_available: boolean;
@@ -163,6 +181,23 @@ export default function MenuManagementPage() {
 
   const [draggedItemId, setDraggedItemId] =
     useState<string | null>(null);
+
+  // Public Menu Ad Banners
+  const [bannerConfig, setBannerConfig] = useState<MenuBannerConfig>(defaultMenuBannerConfig);
+  const [savingBanners, setSavingBanners] = useState(false);
+  const [isBannerModalOpen, setIsBannerModalOpen] = useState(false);
+  const [editingBanner, setEditingBanner] = useState<MenuBannerSlide | null>(null);
+  const [bannerImageMode, setBannerImageMode] = useState<'upload' | 'url'>('upload');
+  const [uploadingBannerImage, setUploadingBannerImage] = useState(false);
+  const [bannerForm, setBannerForm] = useState({
+    badge: '',
+    title: '',
+    subtitle: '',
+    ctaText: '',
+    ctaCategoryId: '',
+    imageUrl: '',
+    isActive: true,
+  });
 
   // =====================================================
   // LOAD DATA
@@ -470,17 +505,38 @@ export default function MenuManagementPage() {
         return;
       }
 
-      setMenuExtras(
-        (extraData || []).map((option: any) => ({
-          id: option.id,
-          menu_item_id: option.menu_item_id,
-          type: option.type,
-          name: option.name,
-          price: Number(option.price) || 0,
-          is_available: option.is_available,
-          sort_order: option.sort_order,
-        }))
+      type DbExtraRow = {
+        id: string;
+        menu_item_id: string;
+        type: 'extra' | 'sauce' | 'size';
+        name: string;
+        price: number | string | null;
+        is_available: boolean;
+        sort_order: number | null;
+      };
+
+      const dbExtras: MenuExtra[] = ((extraData || []) as DbExtraRow[]).map((option) => ({
+        id: option.id,
+        menu_item_id: option.menu_item_id,
+        type: option.type,
+        name: option.name,
+        price: Number(option.price) || 0,
+        is_available: option.is_available,
+        sort_order: option.sort_order ?? 0,
+      }));
+
+      const fallbackSizes = await loadFallbackMenuSizes(supabase, id);
+      const itemIdsWithDbSizes = new Set(
+        dbExtras.filter((option) => option.type === 'size').map((option) => option.menu_item_id)
       );
+      const mergedFallbackSizes: MenuExtra[] = fallbackSizes.filter(
+        (size) => !itemIdsWithDbSizes.has(size.menu_item_id)
+      );
+
+      setMenuExtras([...dbExtras, ...mergedFallbackSizes]);
+
+      const loadedBanners = await loadMenuBanners(supabase, id);
+      setBannerConfig(loadedBanners);
 
       setCategories(catData || []);
       setItems(itemData || []);
@@ -498,7 +554,10 @@ export default function MenuManagementPage() {
   }, []);
 
   useEffect(() => {
-    fetchData();
+    const timer = window.setTimeout(() => {
+      void fetchData();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [fetchData]);
 
   useEffect(() => {
@@ -522,6 +581,8 @@ export default function MenuManagementPage() {
       tables: [
         'menu_items',
         'menu_item_extras',
+        'menu_item_sizes',
+        'restaurant_ad_banners',
         'categories',
         'restaurant_price_adjustment_history',
         'menu_item_pricing_history',
@@ -646,7 +707,10 @@ export default function MenuManagementPage() {
         return;
       }
 
-      resetExpiredDiscounts(items);
+      const timer = window.setTimeout(() => {
+        void resetExpiredDiscounts(items);
+      }, 0);
+      return () => window.clearTimeout(timer);
     }, [items, resetExpiredDiscounts]);
 
   const getAdjustedPriceValue = (basePrice: number) => {
@@ -713,6 +777,196 @@ export default function MenuManagementPage() {
     }
 
     setSavingOrderingOptions(false);
+  };
+
+  // =====================================================
+  // AD BANNER MANAGEMENT
+  // =====================================================
+
+  const persistBannerConfig = async (nextConfig: MenuBannerConfig) => {
+    setBannerConfig(nextConfig);
+    if (!restaurantId) return;
+
+    setSavingBanners(true);
+    const result = await saveMenuBanners(supabase, restaurantId, nextConfig);
+    setSavingBanners(false);
+    if (result.errorMessage) {
+      setErrorMessage(
+        `Could not save ad banners to Supabase: ${result.errorMessage}`
+      );
+    }
+  };
+
+  const openBannerModal = (slide?: MenuBannerSlide) => {
+    setErrorMessage('');
+    if (slide) {
+      setEditingBanner(slide);
+      setBannerForm({
+        badge: slide.badge || '',
+        title: slide.title || '',
+        subtitle: slide.subtitle || '',
+        ctaText: slide.ctaText || '',
+        ctaCategoryId: slide.ctaCategoryId || '',
+        imageUrl: slide.imageUrl || '',
+        isActive: slide.isActive !== false,
+      });
+      setBannerImageMode(slide.imageUrl ? 'url' : 'upload');
+    } else {
+      setEditingBanner(null);
+      setBannerForm({
+        badge: 'Special Offer',
+        title: '',
+        subtitle: '',
+        ctaText: 'Order Now',
+        ctaCategoryId: '',
+        imageUrl: '',
+        isActive: true,
+      });
+      setBannerImageMode('upload');
+    }
+    setIsBannerModalOpen(true);
+  };
+
+  const handleBannerImageUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file || !restaurantId) return;
+
+    if (!file.type.startsWith('image/')) {
+      setErrorMessage('Please select an image file for the banner.');
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setErrorMessage('Banner image must be smaller than 5MB.');
+      return;
+    }
+
+    setUploadingBannerImage(true);
+    setErrorMessage('');
+
+    try {
+      const extension = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+      const fileName = `${restaurantId}/banners/${crypto.randomUUID()}.${extension}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from('menu-images')
+        .upload(fileName, file, {
+          cacheControl: '3600',
+          upsert: false,
+        });
+
+      if (uploadError) {
+        throw uploadError;
+      }
+
+      const { data } = supabase.storage.from('menu-images').getPublicUrl(fileName);
+      if (!data.publicUrl) {
+        throw new Error('Could not generate banner image URL.');
+      }
+
+      setBannerForm((prev) => ({
+        ...prev,
+        imageUrl: data.publicUrl,
+      }));
+    } catch (err: unknown) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Failed to upload banner image.'
+      );
+    }
+
+    setUploadingBannerImage(false);
+  };
+
+  const handleSaveBanner = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setErrorMessage('');
+
+    if (!bannerForm.title.trim() && !bannerForm.imageUrl.trim()) {
+      setErrorMessage('Please enter a banner headline or provide a banner image.');
+      return;
+    }
+
+    const nextSlides = [...bannerConfig.slides];
+
+    if (editingBanner) {
+      const updatedSlide: MenuBannerSlide = {
+        ...editingBanner,
+        badge: bannerForm.badge.trim(),
+        title: bannerForm.title.trim(),
+        subtitle: bannerForm.subtitle.trim(),
+        ctaText: bannerForm.ctaText.trim(),
+        ctaCategoryId: bannerForm.ctaCategoryId || null,
+        imageUrl: bannerForm.imageUrl.trim() || null,
+        isActive: bannerForm.isActive,
+      };
+      const idx = nextSlides.findIndex((s) => s.id === editingBanner.id);
+      if (idx !== -1) {
+        nextSlides[idx] = updatedSlide;
+      } else {
+        nextSlides.push(updatedSlide);
+      }
+    } else {
+      nextSlides.push({
+        id: `banner-${crypto.randomUUID()}`,
+        badge: bannerForm.badge.trim(),
+        title: bannerForm.title.trim(),
+        subtitle: bannerForm.subtitle.trim(),
+        ctaText: bannerForm.ctaText.trim(),
+        ctaCategoryId: bannerForm.ctaCategoryId || null,
+        imageUrl: bannerForm.imageUrl.trim() || null,
+        isActive: bannerForm.isActive,
+        sortOrder: nextSlides.length,
+      });
+    }
+
+    const nextConfig: MenuBannerConfig = {
+      ...bannerConfig,
+      enabled: editingBanner ? bannerConfig.enabled : true,
+      slides: nextSlides.map((slide, index) => ({ ...slide, sortOrder: index })),
+    };
+
+    await persistBannerConfig(nextConfig);
+    setIsBannerModalOpen(false);
+    setEditingBanner(null);
+  };
+
+  const handleDeleteBanner = async (slideId: string) => {
+    const nextSlides = bannerConfig.slides
+      .filter((slide) => slide.id !== slideId)
+      .map((slide, index) => ({ ...slide, sortOrder: index }));
+
+    await persistBannerConfig({
+      ...bannerConfig,
+      slides: nextSlides,
+    });
+  };
+
+  const toggleBannerSlideActive = async (slideId: string) => {
+    const nextSlides = bannerConfig.slides.map((slide) =>
+      slide.id === slideId ? { ...slide, isActive: !slide.isActive } : slide
+    );
+
+    await persistBannerConfig({
+      ...bannerConfig,
+      slides: nextSlides,
+    });
+  };
+
+  const moveBannerSlide = async (slideId: string, direction: -1 | 1) => {
+    const index = bannerConfig.slides.findIndex((s) => s.id === slideId);
+    const target = index + direction;
+    if (index === -1 || target < 0 || target >= bannerConfig.slides.length) return;
+
+    const reordered = [...bannerConfig.slides];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(target, 0, moved);
+
+    await persistBannerConfig({
+      ...bannerConfig,
+      slides: reordered.map((slide, idx) => ({ ...slide, sortOrder: idx })),
+    });
   };
 
   const formatPrice = (price: number) => {
@@ -1339,15 +1593,16 @@ export default function MenuManagementPage() {
       setImagePreview(
         data.publicUrl
       );
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error(
         'Upload error:',
         error
       );
 
       setErrorMessage(
-        error?.message ||
-          'Failed to upload image.'
+        error instanceof Error
+          ? error.message
+          : 'Failed to upload image.'
       );
     }
 
@@ -1479,15 +1734,16 @@ export default function MenuManagementPage() {
   // =====================================================
 
   const addItemOption = (
-    type: 'extra' | 'sauce'
+    type: 'extra' | 'sauce' | 'size',
+    presetName = ''
   ) => {
     const newOption: MenuExtra = {
       id: `temp-${crypto.randomUUID()}`,
       menu_item_id:
         editingItem?.id || '',
       type,
-      name: '',
-      price: 0,
+      name: presetName,
+      price: type === 'size' ? roundPrice(parseFloat(itemForm.price) || 0) : 0,
       is_available: true,
       sort_order:
         itemForm.options.filter(
@@ -1893,12 +2149,14 @@ export default function MenuManagementPage() {
     }
 
     // =================================================
-    // SAVE MENU ITEM EXTRAS & SAUCES
+    // SAVE MENU ITEM SIZES, EXTRAS & SAUCES
     // =================================================
 
     const validOptions = itemForm.options.filter(
       (option) => option.name.trim()
     );
+    const validSizes = validOptions.filter((option) => option.type === 'size');
+    const validAddons = validOptions.filter((option) => option.type !== 'size');
 
     // -------------------------------------------------
     // DELETE OLD OPTIONS WHEN EDITING
@@ -1924,15 +2182,15 @@ export default function MenuManagementPage() {
     }
 
     // -------------------------------------------------
-    // INSERT NEW OPTIONS
+    // INSERT NEW EXTRAS & SAUCES
     // -------------------------------------------------
 
     if (
-      validOptions.length > 0 &&
+      validAddons.length > 0 &&
       savedMenuItemId
     ) {
-      const optionsPayload =
-        validOptions.map(
+      const addonsPayload =
+        validAddons.map(
           (option, index) => ({
             restaurant_id:
               restaurantId,
@@ -1960,13 +2218,63 @@ export default function MenuManagementPage() {
         error: optionsError,
       } = await supabase
         .from('menu_item_extras')
-        .insert(optionsPayload);
+        .insert(addonsPayload);
 
       if (optionsError) {
         setErrorMessage(
           optionsError.message
         );
         return;
+      }
+    }
+
+    // -------------------------------------------------
+    // INSERT SIZES (DB + RESILIENT FALLBACK)
+    // -------------------------------------------------
+
+    let fallbackSavedSizes: MenuExtra[] = [];
+
+    if (savedMenuItemId) {
+      if (validSizes.length > 0) {
+        const sizesPayload = validSizes.map((size, index) => ({
+          restaurant_id: restaurantId,
+          menu_item_id: savedMenuItemId,
+          type: 'size',
+          name: size.name.trim(),
+          price: roundPrice(Number(size.price) || 0),
+          is_available: size.is_available,
+          sort_order: index,
+        }));
+
+        const { error: sizesError } = await supabase
+          .from('menu_item_extras')
+          .insert(sizesPayload);
+
+        if (sizesError) {
+          const fallbackResult = await saveFallbackMenuItemSizes(
+            supabase,
+            restaurantId,
+            savedMenuItemId,
+            validSizes.map((size, index) => ({
+              id: size.id,
+              name: size.name.trim(),
+              price: roundPrice(Number(size.price) || 0),
+              is_available: size.is_available,
+              sort_order: index,
+            }))
+          );
+          if (fallbackResult.errorMessage) {
+            setErrorMessage(
+              `Could not save dish sizes to Supabase: ${fallbackResult.errorMessage}`
+            );
+            return;
+          }
+          fallbackSavedSizes = fallbackResult.sizes;
+        } else {
+          await saveFallbackMenuItemSizes(supabase, restaurantId, savedMenuItemId, []);
+        }
+      } else {
+        await saveFallbackMenuItemSizes(supabase, restaurantId, savedMenuItemId, []);
       }
     }
 
@@ -2017,7 +2325,15 @@ export default function MenuManagementPage() {
         ),
 
         ...(savedOptions || []).map(
-          (option: any) => ({
+          (option: {
+            id: string;
+            menu_item_id: string;
+            type?: 'extra' | 'sauce' | 'size' | null;
+            name: string;
+            price: number | string | null;
+            is_available: boolean;
+            sort_order: number | null;
+          }) => ({
             id: option.id,
             menu_item_id:
               option.menu_item_id,
@@ -2030,9 +2346,10 @@ export default function MenuManagementPage() {
             is_available:
               option.is_available,
             sort_order:
-              option.sort_order,
+              option.sort_order ?? 0,
           })
         ),
+        ...fallbackSavedSizes,
       ]
     );
 
@@ -2206,7 +2523,7 @@ export default function MenuManagementPage() {
     return (
       <PlanRequired
         featureName="Menu Management"
-        requiredPlan="Starter"
+        requiredPlan="Starter, Pro, or Enterprise"
       />
     );
   }
@@ -2349,6 +2666,282 @@ export default function MenuManagementPage() {
               );
             })}
           </div>
+        </section>
+
+        {/* =================================================
+            PUBLIC MENU AD BANNERS MANAGEMENT
+        ================================================= */}
+
+        <section
+          className="mb-7 rounded-2xl p-5 shadow-sm"
+          style={{
+            background: 'var(--portal-surface)',
+            border: '1px solid var(--portal-border)',
+          }}
+        >
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <div
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
+                style={{
+                  background: 'var(--portal-accent-soft)',
+                  color: 'var(--portal-accent)',
+                }}
+              >
+                <Megaphone className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-black">Public Menu Ad Banners</h2>
+                <p className="mt-0.5 text-xs" style={{ color: 'var(--portal-muted, #756F66)' }}>
+                  Create swipeable promotional banners with offers, discounts, or announcements shown at the top of your public menu.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              {savingBanners && (
+                <span className="text-xs font-semibold" style={{ color: 'var(--portal-accent)' }}>
+                  Saving...
+                </span>
+              )}
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={bannerConfig.enabled}
+                onClick={() =>
+                  persistBannerConfig({
+                    ...bannerConfig,
+                    enabled: !bannerConfig.enabled,
+                  })
+                }
+                className="inline-flex items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition whitespace-nowrap"
+                style={{
+                  borderColor: bannerConfig.enabled ? 'var(--portal-accent)' : 'var(--portal-border)',
+                  background: bannerConfig.enabled ? 'var(--portal-accent-soft)' : 'transparent',
+                  color: bannerConfig.enabled ? 'var(--portal-accent)' : 'var(--portal-text)',
+                }}
+              >
+                <span>{bannerConfig.enabled ? 'Banner On' : 'Banner Off'}</span>
+                <span
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                    bannerConfig.enabled ? 'bg-[var(--portal-accent)]' : 'bg-[#D6D3CD]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                      bannerConfig.enabled ? 'translate-x-4' : 'translate-x-0.5'
+                    }`}
+                  />
+                </span>
+              </button>
+
+              <Link
+                href="/dashboard/public-menu-studio"
+                className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition hover:opacity-85 whitespace-nowrap"
+                style={{
+                  borderColor: 'var(--portal-border)',
+                  background: 'var(--portal-background)',
+                  color: 'var(--portal-text)',
+                }}
+              >
+                <Palette className="h-3.5 w-3.5" style={{ color: 'var(--portal-accent)' }} />
+                Public Menu Studio
+              </Link>
+
+              <button
+                type="button"
+                onClick={() => openBannerModal()}
+                className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-black text-white transition hover:opacity-90 whitespace-nowrap"
+                style={{ background: 'var(--portal-accent)' }}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Banner
+              </button>
+            </div>
+          </div>
+
+          {bannerConfig.slides.length > 0 && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4" style={{ borderColor: 'var(--portal-border)' }}>
+              <div className="flex flex-wrap items-center gap-4 text-xs">
+                <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={bannerConfig.autoPlay}
+                    onChange={(e) =>
+                      persistBannerConfig({
+                        ...bannerConfig,
+                        autoPlay: e.target.checked,
+                      })
+                    }
+                    className="h-4 w-4 accent-[var(--portal-accent)]"
+                  />
+                  Auto-rotate banners
+                </label>
+
+                {bannerConfig.autoPlay && (
+                  <label className="inline-flex items-center gap-2 font-semibold">
+                    <span style={{ color: 'var(--portal-muted, #756F66)' }}>Speed:</span>
+                    <select
+                      value={bannerConfig.intervalSeconds}
+                      onChange={(e) =>
+                        persistBannerConfig({
+                          ...bannerConfig,
+                          intervalSeconds: Number(e.target.value) || 5,
+                        })
+                      }
+                      className="rounded-lg border px-2 py-1 text-xs font-bold outline-none"
+                      style={{
+                        background: 'var(--portal-background)',
+                        borderColor: 'var(--portal-border)',
+                        color: 'var(--portal-text)',
+                      }}
+                    >
+                      <option value={4}>Every 4s</option>
+                      <option value={5}>Every 5s</option>
+                      <option value={7}>Every 7s</option>
+                      <option value={10}>Every 10s</option>
+                    </select>
+                  </label>
+                )}
+              </div>
+
+              <span className="text-xs font-semibold tabular-nums" style={{ color: 'var(--portal-muted, #756F66)' }}>
+                {bannerConfig.slides.filter((s) => s.isActive).length} of {bannerConfig.slides.length} active
+              </span>
+            </div>
+          )}
+
+          {bannerConfig.slides.length === 0 ? (
+            <div
+              className="mt-4 rounded-xl border border-dashed px-4 py-6 text-center"
+              style={{ borderColor: 'var(--portal-border)' }}
+            >
+              <p className="text-xs font-bold">No ad banners created yet</p>
+              <p className="mt-1 text-[11px]" style={{ color: 'var(--portal-muted, #756F66)' }}>
+                Add promotional slides for happy hours, combo deals, or seasonal specials.
+              </p>
+            </div>
+          ) : (
+            <div className="mt-4 grid gap-3 md:grid-cols-2">
+              {bannerConfig.slides.map((slide, index) => {
+                const targetCat = categories.find((c) => c.id === slide.ctaCategoryId);
+                return (
+                  <div
+                    key={slide.id}
+                    className={`flex items-center gap-3.5 rounded-2xl border p-3 transition ${
+                      slide.isActive ? '' : 'opacity-60'
+                    }`}
+                    style={{
+                      borderColor: 'var(--portal-border)',
+                      background: 'var(--portal-background)',
+                    }}
+                  >
+                    <div
+                      className="relative h-16 w-20 shrink-0 overflow-hidden rounded-xl border flex items-center justify-center"
+                      style={{
+                        borderColor: 'var(--portal-border)',
+                        background: 'var(--portal-accent-soft)',
+                      }}
+                    >
+                      {slide.imageUrl ? (
+                        <img
+                          src={slide.imageUrl}
+                          alt={slide.title || 'Banner preview'}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <Sparkles className="h-5 w-5" style={{ color: 'var(--portal-accent)' }} />
+                      )}
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        {slide.badge && (
+                          <span
+                            className="rounded-md px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wider whitespace-nowrap"
+                            style={{
+                              background: 'var(--portal-accent-soft)',
+                              color: 'var(--portal-accent)',
+                            }}
+                          >
+                            {slide.badge}
+                          </span>
+                        )}
+                        {targetCat && (
+                          <span className="truncate text-[10px] font-semibold" style={{ color: 'var(--portal-muted, #756F66)' }}>
+                            Links to {targetCat.name}
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="mt-1 truncate text-sm font-black">{slide.title || 'Image Banner'}</p>
+                      {slide.subtitle && (
+                        <p className="truncate text-xs" style={{ color: 'var(--portal-muted, #756F66)' }}>
+                          {slide.subtitle}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => toggleBannerSlideActive(slide.id)}
+                        title={slide.isActive ? 'Turn slide off' : 'Turn slide on'}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border transition"
+                        style={{
+                          borderColor: slide.isActive ? 'var(--portal-accent)' : 'var(--portal-border)',
+                          background: slide.isActive ? 'var(--portal-accent-soft)' : 'transparent',
+                          color: slide.isActive ? 'var(--portal-accent)' : 'var(--portal-text)',
+                        }}
+                      >
+                        {slide.isActive ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={index === 0}
+                        onClick={() => moveBannerSlide(slide.id, -1)}
+                        title="Move up"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-[#756F66] hover:bg-black/5 disabled:opacity-30"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={index === bannerConfig.slides.length - 1}
+                        onClick={() => moveBannerSlide(slide.id, 1)}
+                        title="Move down"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-[#756F66] hover:bg-black/5 disabled:opacity-30"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => openBannerModal(slide)}
+                        title="Edit banner"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-[#756F66] hover:text-[#536DFE] hover:bg-[#EEF0FF]"
+                      >
+                        <Edit2 className="h-3.5 w-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteBanner(slide.id)}
+                        title="Delete banner"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-[#756F66] hover:text-red-500 hover:bg-red-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {/* =================================================
@@ -2735,6 +3328,36 @@ export default function MenuManagementPage() {
                           }
                         </p>
                       )}
+
+                      {(() => {
+                        const itemSizes = menuExtras
+                          .filter((opt) => opt.menu_item_id === item.id && opt.type === 'size')
+                          .sort((a, b) => a.sort_order - b.sort_order);
+
+                        if (itemSizes.length === 0) return null;
+
+                        return (
+                          <div className="mt-3 flex flex-wrap gap-1.5">
+                            {itemSizes.map((size) => (
+                              <span
+                                key={size.id}
+                                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold tabular-nums"
+                                style={{
+                                  background: 'var(--portal-background)',
+                                  border: '1px solid var(--portal-border)',
+                                  color: 'var(--portal-text)',
+                                }}
+                              >
+                                <span>{size.name}</span>
+                                <span style={{ color: 'var(--portal-accent)' }}>
+                                  {restaurantSettings.currency}
+                                  {formatPrice(size.price)}
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                        );
+                      })()}
 
                       {/* DISCOUNT SUMMARY */}
 
@@ -3545,6 +4168,133 @@ export default function MenuManagementPage() {
               </div>
 
               {/* =================================================
+                      SIZES & PORTION PRICING
+                  ================================================= */}
+
+                  <div className="mt-6 pt-6 border-t border-[#E7E4DE]">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
+                      <div>
+                        <h3 className="text-sm font-black text-[#202534] flex items-center gap-2">
+                          <Ruler className="w-4 h-4 text-[#536DFE]" />
+                          Sizes & Portion Pricing
+                        </h3>
+
+                        <p className="text-xs text-[#756F66] mt-1">
+                          Optional sizes (e.g. Small, Medium, Large) with individual prices.
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(['Small', 'Medium', 'Large'] as const).map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => addItemOption('size', preset)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#EEF0FF] text-[#536DFE] text-xs font-bold hover:bg-[#E3E6FF] transition whitespace-nowrap"
+                          >
+                            <Plus className="w-3 h-3" />
+                            {preset}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => addItemOption('size', '')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#202534] text-white text-xs font-bold hover:bg-[#536DFE] transition whitespace-nowrap"
+                        >
+                          <Plus className="w-3 h-3" />
+                          Custom Size
+                        </button>
+                      </div>
+                    </div>
+
+                    {itemForm.options.filter((option) => option.type === 'size').length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-[#DCD9D2] bg-[#FAF9F7] px-4 py-5 text-center">
+                        <p className="text-xs font-semibold text-[#756F66]">
+                          No sizes added — dish uses its single base price.
+                        </p>
+                        <p className="text-[11px] text-[#A0A2A9] mt-1">
+                          Use the buttons above to add Small, Medium, Large, or custom sizes.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {itemForm.options
+                          .filter((option) => option.type === 'size')
+                          .map((size) => (
+                            <div
+                              key={size.id}
+                              className="rounded-2xl border border-[#E7E4DE] bg-[#FAF9F7] p-3"
+                            >
+                              <div className="flex items-center gap-2.5">
+                                <div className="flex-1 grid grid-cols-1 sm:grid-cols-[1fr_120px_auto] gap-2">
+                                  <input
+                                    type="text"
+                                    value={size.name}
+                                    onChange={(e) =>
+                                      updateItemOption(size.id, {
+                                        name: e.target.value,
+                                      })
+                                    }
+                                    placeholder="e.g. Small, Large, 500ml"
+                                    className="w-full px-3 py-2.5 rounded-xl border border-[#E7E4DE] bg-white text-sm outline-none focus:border-[#536DFE] transition"
+                                  />
+
+                                  <div className="relative">
+                                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[#A0A2A9]">
+                                      {restaurantSettings.currency}
+                                    </span>
+
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="0.01"
+                                      value={roundPrice(size.price)}
+                                      onChange={(e) =>
+                                        updateItemOption(size.id, {
+                                          price: Number(e.target.value) || 0,
+                                        })
+                                      }
+                                      className="w-full pl-8 pr-3 py-2.5 rounded-xl border border-[#E7E4DE] bg-white text-sm outline-none focus:border-[#536DFE] transition"
+                                    />
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => removeItemOption(size.id)}
+                                    className="w-10 h-10 flex items-center justify-center rounded-xl text-[#756F66] hover:text-red-500 hover:bg-red-50 transition"
+                                    title="Remove size"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center justify-between mt-2">
+                                <span className="text-[10px] uppercase tracking-wider font-black text-[#536DFE]">
+                                  Size Price
+                                </span>
+
+                                <label className="flex items-center gap-2 text-[11px] font-semibold text-[#756F66] cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={size.is_available}
+                                    onChange={(e) =>
+                                      updateItemOption(size.id, {
+                                        is_available: e.target.checked,
+                                      })
+                                    }
+                                    className="accent-[#536DFE]"
+                                  />
+                                  Available
+                                </label>
+                              </div>
+                            </div>
+                          ))}
+                      </div>
+                    )}
+                  </div>
+
+              {/* =================================================
                       EXTRAS & SAUCES
                   ================================================= */}
 
@@ -3588,7 +4338,7 @@ export default function MenuManagementPage() {
                       </div>
                     </div>
 
-                    {itemForm.options.length === 0 ? (
+                    {itemForm.options.filter((option) => option.type !== 'size').length === 0 ? (
                       <div className="rounded-2xl border border-dashed border-[#DCD9D2] bg-[#FAF9F7] px-4 py-6 text-center">
                         <p className="text-xs font-semibold text-[#756F66]">
                           No extras or sauces added.
@@ -3601,7 +4351,9 @@ export default function MenuManagementPage() {
                     ) : (
                       <div className="space-y-3">
 
-                        {itemForm.options.map(
+                        {itemForm.options
+                          .filter((option) => option.type !== 'size')
+                          .map(
                           (option) => (
                             <div
                               key={option.id}
@@ -3996,6 +4748,237 @@ export default function MenuManagementPage() {
 
           </div>
 
+        </div>
+      )}
+
+      {/* =====================================================
+          AD BANNER MODAL
+      ===================================================== */}
+
+      {isBannerModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#202534]/40 backdrop-blur-sm px-4">
+          <div className="bg-white rounded-3xl p-6 w-full max-w-lg shadow-2xl border border-[#E7E4DE] max-h-[90vh] overflow-y-auto text-[#202534]">
+            <div className="flex items-center justify-between mb-6">
+              <div>
+                <p className="text-[10px] uppercase tracking-[0.2em] font-bold text-[#536DFE]">
+                  Public Menu Banner
+                </p>
+                <h2 className="text-xl font-black mt-1">
+                  {editingBanner ? 'Edit Banner Slide' : 'New Banner Slide'}
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsBannerModalOpen(false);
+                  setEditingBanner(null);
+                  setErrorMessage('');
+                }}
+                className="w-9 h-9 rounded-xl bg-[#F7F5F1] flex items-center justify-center text-[#756F66] hover:text-[#202534]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveBanner} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#756F66] mb-1.5">
+                    BADGE / TAG
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 20% Off, Weekend Deal"
+                    value={bannerForm.badge}
+                    onChange={(e) => setBannerForm({ ...bannerForm, badge: e.target.value })}
+                    className="w-full border border-[#E7E4DE] rounded-xl px-3.5 py-2.5 text-sm bg-[#F7F5F1] focus:outline-none focus:border-[#536DFE]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#756F66] mb-1.5">
+                    BUTTON LABEL
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Order Now, View Burgers"
+                    value={bannerForm.ctaText}
+                    onChange={(e) => setBannerForm({ ...bannerForm, ctaText: e.target.value })}
+                    className="w-full border border-[#E7E4DE] rounded-xl px-3.5 py-2.5 text-sm bg-[#F7F5F1] focus:outline-none focus:border-[#536DFE]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#756F66] mb-1.5">
+                  HEADLINE
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Buy One Get One on Signature Burgers"
+                  value={bannerForm.title}
+                  onChange={(e) => setBannerForm({ ...bannerForm, title: e.target.value })}
+                  className="w-full border border-[#E7E4DE] rounded-xl px-4 py-3 text-sm bg-[#F7F5F1] focus:outline-none focus:border-[#536DFE]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#756F66] mb-1.5">
+                  SUBTITLE / OFFER DETAILS
+                </label>
+                <textarea
+                  rows={2}
+                  placeholder="Available daily from 4 PM to 8 PM for dine-in and delivery."
+                  value={bannerForm.subtitle}
+                  onChange={(e) => setBannerForm({ ...bannerForm, subtitle: e.target.value })}
+                  className="w-full border border-[#E7E4DE] rounded-xl px-4 py-2.5 text-sm bg-[#F7F5F1] focus:outline-none focus:border-[#536DFE] resize-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#756F66] mb-1.5">
+                  LINK BUTTON TO CATEGORY (OPTIONAL)
+                </label>
+                <select
+                  value={bannerForm.ctaCategoryId}
+                  onChange={(e) => setBannerForm({ ...bannerForm, ctaCategoryId: e.target.value })}
+                  className="w-full border border-[#E7E4DE] rounded-xl px-3.5 py-2.5 text-sm bg-[#F7F5F1] focus:outline-none focus:border-[#536DFE]"
+                >
+                  <option value="">All Menu Items</option>
+                  {categories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#756F66] mb-2">
+                  BANNER IMAGE (OPTIONAL)
+                </label>
+
+                <div className="flex gap-2 mb-3">
+                  <button
+                    type="button"
+                    onClick={() => setBannerImageMode('upload')}
+                    className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-bold border transition ${
+                      bannerImageMode === 'upload'
+                        ? 'bg-[#EEF0FF] border-[#536DFE] text-[#536DFE]'
+                        : 'bg-[#F7F5F1] border-[#E7E4DE] text-[#756F66]'
+                    }`}
+                  >
+                    <Upload className="w-4 h-4" />
+                    Upload
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBannerImageMode('url')}
+                    className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-bold border transition ${
+                      bannerImageMode === 'url'
+                        ? 'bg-[#EEF0FF] border-[#536DFE] text-[#536DFE]'
+                        : 'bg-[#F7F5F1] border-[#E7E4DE] text-[#756F66]'
+                    }`}
+                  >
+                    <LinkIcon className="w-4 h-4" />
+                    Image URL
+                  </button>
+                </div>
+
+                {bannerImageMode === 'upload' ? (
+                  <label className="block cursor-pointer">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleBannerImageUpload}
+                      className="hidden"
+                    />
+                    <div className="border-2 border-dashed border-[#E7E4DE] rounded-2xl p-5 text-center hover:border-[#536DFE] hover:bg-[#F7F5F1] transition">
+                      {uploadingBannerImage ? (
+                        <div className="flex items-center justify-center gap-2 text-xs font-bold text-[#536DFE]">
+                          <Loader2 className="w-5 h-5 animate-spin" />
+                          Uploading banner image...
+                        </div>
+                      ) : (
+                        <>
+                          <ImagePlus className="w-6 h-6 mx-auto text-[#536DFE]" />
+                          <p className="text-xs font-bold mt-2">Click to upload wide banner photo</p>
+                          <p className="text-[10px] text-[#999BA3] mt-0.5">JPG, PNG or WebP · Max 5MB</p>
+                        </>
+                      )}
+                    </div>
+                  </label>
+                ) : (
+                  <input
+                    type="url"
+                    placeholder="https://..."
+                    value={bannerForm.imageUrl}
+                    onChange={(e) => setBannerForm({ ...bannerForm, imageUrl: e.target.value })}
+                    className="w-full border border-[#E7E4DE] rounded-xl px-4 py-2.5 text-sm bg-[#F7F5F1] focus:outline-none focus:border-[#536DFE]"
+                  />
+                )}
+
+                {bannerForm.imageUrl && (
+                  <div className="mt-3 relative h-32 rounded-2xl overflow-hidden border border-[#E7E4DE]">
+                    <img
+                      src={bannerForm.imageUrl}
+                      alt="Banner preview"
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setBannerForm({ ...bannerForm, imageUrl: '' })}
+                      className="absolute top-2 right-2 rounded-lg bg-black/70 px-2.5 py-1 text-[10px] font-bold text-white"
+                    >
+                      Remove image
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <label className="flex items-center gap-3 p-3.5 rounded-xl bg-[#F7F5F1] border border-[#E7E4DE] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={bannerForm.isActive}
+                  onChange={(e) => setBannerForm({ ...bannerForm, isActive: e.target.checked })}
+                  className="w-4 h-4 rounded border-[#E7E4DE] text-[#536DFE] focus:ring-[#536DFE]"
+                />
+                <div>
+                  <p className="text-sm font-bold">Show this slide</p>
+                  <p className="text-xs text-[#756F66]">Toggle visibility on the public menu carousel.</p>
+                </div>
+              </label>
+
+              {errorMessage && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-100 text-xs font-semibold text-red-600">
+                  {errorMessage}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-[#F0EEE9]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsBannerModalOpen(false);
+                    setEditingBanner(null);
+                    setErrorMessage('');
+                  }}
+                  className="px-4 py-2.5 rounded-xl text-sm font-bold text-[#756F66] hover:bg-[#F7F5F1]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={uploadingBannerImage}
+                  className="px-5 py-2.5 rounded-xl bg-[#202534] text-white text-sm font-bold hover:bg-[#536DFE] transition disabled:opacity-50"
+                >
+                  {editingBanner ? 'Save Banner' : 'Add Banner'}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 

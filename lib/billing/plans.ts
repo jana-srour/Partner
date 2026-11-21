@@ -1,8 +1,12 @@
 export type BillingPlan = 'starter' | 'pro' | 'enterprise';
 
+export const TRIAL_DAYS = 15;
+
 export type BillingFeature =
   | 'dashboard'
   | 'menu'
+  | 'public_menu'
+  | 'menu_studio'
   | 'qr'
   | 'orders'
   | 'whatsapp'
@@ -10,15 +14,20 @@ export type BillingFeature =
   | 'reports'
   | 'pricing'
   | 'team'
+  | 'settings'
   | 'inventory'
   | 'branches';
 
 export const billingFeatureLabels: Record<BillingFeature, string> = {
-  dashboard: 'Dashboard',
+  dashboard: 'Dashboard & Live Performance Overview',
 
-  menu: 'Digital Menu',
+  menu: 'Menu Management (Categories, Dishes, Sizes & Extras)',
 
-  qr: 'Custom Branded QR Code Generator & High-Res Export',
+  public_menu: 'Live Public Menu & Digital Catalog',
+
+  menu_studio: 'Public Menu Studio (Drag & Drop Storefront Designer)',
+
+  qr: 'Custom Branded QR Studio & High-Res Export',
 
   orders:
     'Order Management & Kitchen Prep Dashboard',
@@ -27,10 +36,10 @@ export const billingFeatureLabels: Record<BillingFeature, string> = {
     'WhatsApp Ordering & Order Notifications',
 
   printers:
-    'Universal Printer Support — Wi-Fi, USB/Cable & Bluetooth',
+    'Printers & Receipt Designer — Wi-Fi, USB/Cable & Bluetooth',
 
   reports:
-    'Reports & Analytics',
+    'Reports, Analytics & Export Center',
 
   pricing:
     'Dynamic Pricing, Combo Builder & Time-Based Promotions',
@@ -38,11 +47,14 @@ export const billingFeatureLabels: Record<BillingFeature, string> = {
   team:
     'Team Management & Staff Permissions',
 
+  settings:
+    'Workspace Settings, Profile & Theme Appearance',
+
   inventory:
     'Inventory Management (Coming Soon)',
 
   branches:
-    'Branch Management',
+    'Branch Management & Multi-Location Reports',
 };
 
 export type SubscriptionStatus =
@@ -81,15 +93,18 @@ export const billingPlans: Record<
     discount: '2 months free',
 
     description:
-      'A lightweight digital menu for cafes and restaurants, with multilingual support, instant item availability controls, and branded QR ordering access.',
+      'A lightweight digital menu for cafes and restaurants — with Menu Management, Live Public Menu, QR Studio, Workspace Settings, and Team Management for the owner + 1 person.',
 
     features: [
       'menu',
+      'public_menu',
       'qr',
+      'team',
+      'settings',
     ],
 
-    // Team Management is not included in Starter.
-    teamMemberLimit: 1,
+    // Owner + 1 additional person only (2 total accounts).
+    teamMemberLimit: 2,
   },
 
   pro: {
@@ -100,22 +115,24 @@ export const billingPlans: Record<
     discount: '2 months free',
 
     description:
-      'Everything you need to run daily restaurant operations — including order management, WhatsApp ordering, kitchen preparation, reporting, universal printer support, and team management for up to 3 members.',
+      'Everything you need to run daily restaurant operations — including Dashboard, Order Management, Printers & Receipt Designer, Reports, Public Menu Studio, and Team Management for the owner + 4 members.',
 
     features: [
-      'dashboard',
       'menu',
+      'public_menu',
       'qr',
+      'team',
+      'dashboard',
       'orders',
       'whatsapp',
       'printers',
       'reports',
-      'team',
+      'menu_studio',
+      'settings',
     ],
 
-    // Maximum 3 total members INCLUDING the owner.
-    // Example: Owner + 2 staff members.
-    teamMemberLimit: 3,
+    // Owner + 4 additional persons only (5 total accounts).
+    teamMemberLimit: 5,
   },
 
   enterprise: {
@@ -126,20 +143,23 @@ export const billingPlans: Record<
     discount: '2+ months free',
 
     description:
-      'Advanced tools for growing restaurants, with centralized Branch Management, branch-aware menus and orders, unlimited team members, dynamic pricing, inventory, and multi-location reporting.',
+      'Everything in Pro plus centralized Branch Management, branch-aware menus and orders, unlimited team members, Dynamic Pricing & Promotions, Inventory, and multi-location reporting.',
 
     features: [
-      'dashboard',
       'menu',
+      'public_menu',
       'qr',
+      'team',
+      'dashboard',
       'orders',
       'whatsapp',
       'printers',
       'reports',
+      'menu_studio',
       'pricing',
-      'team',
-      'inventory',
       'branches',
+      'inventory',
+      'settings',
     ],
 
     // null means unlimited team members.
@@ -158,6 +178,16 @@ export function getTeamMemberLimit(
   plan: BillingPlan
 ): number | null {
   return billingPlans[plan].teamMemberLimit;
+}
+
+export function formatTeamMemberAllowance(
+  limit: number | null
+): string {
+  if (limit === null) {
+    return 'Unlimited team & workspace accounts';
+  }
+  const additional = Math.max(0, limit - 1);
+  return `Owner + ${additional} ${additional === 1 ? 'person' : 'persons'} only (${limit} workspace accounts max)`;
 }
 
 export function teamLimitReached(

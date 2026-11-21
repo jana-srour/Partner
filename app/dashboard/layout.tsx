@@ -4,9 +4,9 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   ArrowUpRight,
-  BriefcaseBusiness,
   Boxes,
   ChevronDown,
   ChevronRight,
@@ -50,6 +50,7 @@ interface Permissions {
   can_manage_team: boolean;
   can_manage_settings: boolean;
   can_manage_qr_studio: boolean;
+  can_manage_public_menu_studio: boolean;
   can_manage_branches: boolean;
 }
 
@@ -68,6 +69,7 @@ const defaultPermissions: Permissions = {
   can_manage_team: false,
   can_manage_settings: false,
   can_manage_qr_studio: false,
+  can_manage_public_menu_studio: false,
   can_manage_branches: false,
 };
 
@@ -117,12 +119,16 @@ export default function DashboardLayout({
   ): BillingFeature | null => {
     if (path.startsWith('/dashboard/menu')) return 'menu';
     if (path.startsWith('/dashboard/orders')) return 'orders';
+    if (path.startsWith('/dashboard/reports/branches')) return 'branches';
     if (path.startsWith('/dashboard/reports')) return 'reports';
     if (path.startsWith('/dashboard/pricing')) return 'pricing';
     if (path.startsWith('/dashboard/qr')) return 'qr';
+    if (path.startsWith('/dashboard/public-menu-studio')) return 'menu_studio';
     if (path.startsWith('/dashboard/team')) return 'team';
     if (path.startsWith('/dashboard/inventory')) return 'inventory';
     if (path.startsWith('/dashboard/branches')) return 'branches';
+    if (path.startsWith('/dashboard/settings/printers')) return 'printers';
+    if (path.startsWith('/dashboard/settings')) return 'settings';
     if (path === '/dashboard') return 'dashboard';
 
     return null;
@@ -143,7 +149,7 @@ export default function DashboardLayout({
         : pathname.startsWith('/dashboard/team')
           ? permissions.can_manage_team
             : pathname.startsWith('/dashboard/branches')
-              ? permissions.can_manage_branches && subscriptionAllowsPath('/dashboard/branches')
+              ? permissions.can_manage_branches
           : pathname.startsWith('/dashboard/orders')
             ? permissions.can_manage_orders
             : pathname.startsWith('/dashboard/pricing')
@@ -152,6 +158,8 @@ export default function DashboardLayout({
                 ? true
               : pathname.startsWith('/dashboard/settings')
                 ? permissions.can_manage_settings
+                : pathname.startsWith('/dashboard/public-menu-studio')
+                  ? permissions.can_manage_public_menu_studio
                 : pathname.startsWith('/dashboard/qr')
                   ? permissions.can_manage_qr_studio
                   : true;
@@ -173,6 +181,9 @@ export default function DashboardLayout({
           >
             <UserRound className="h-4 w-4" />
             <span>Profile</span>
+            {!subscriptionAllowsPath('/dashboard/settings') && (
+              <Lock className="ml-auto h-3 w-3 opacity-60" />
+            )}
           </Link>
 
           <Link
@@ -187,6 +198,9 @@ export default function DashboardLayout({
           >
             <Palette className="h-4 w-4" />
             <span>Appearance</span>
+            {!subscriptionAllowsPath('/dashboard/settings/appearance') && (
+              <Lock className="ml-auto h-3 w-3 opacity-60" />
+            )}
           </Link>
         </>
       )}
@@ -203,6 +217,9 @@ export default function DashboardLayout({
       >
         <Printer className="h-4 w-4" />
         <span>Printers</span>
+        {!subscriptionAllowsPath('/dashboard/settings/printers') && (
+          <Lock className="ml-auto h-3 w-3 opacity-60" />
+        )}
       </Link>
     </div>
   );
@@ -359,6 +376,7 @@ export default function DashboardLayout({
           can_manage_team: true,
           can_manage_settings: true,
           can_manage_qr_studio: true,
+          can_manage_public_menu_studio: true,
           can_manage_branches: true,
         });
         setLoadingRestaurant(false);
@@ -374,48 +392,24 @@ export default function DashboardLayout({
       const { data: roleData, error: roleError } =
         await supabase
           .from('restaurant_roles')
-          .select(`
-            can_view_dashboard,
-            can_view_reports,
-            can_manage_menu,
-            can_manage_pricing,
-            can_manage_orders,
-            can_manage_team,
-            can_manage_settings,
-            can_manage_qr_studio,
-            can_manage_branches
-          `)
+          .select('*')
           .eq('id', membership.position_id)
           .eq('restaurant_id', membership.restaurant_id)
           .maybeSingle();
 
       if (!roleError && roleData) {
+        const record = roleData as Record<string, unknown>;
         setPermissions({
-          can_view_dashboard:
-            roleData.can_view_dashboard ?? false,
-
-          can_view_reports:
-            roleData.can_view_reports ?? false,
-
-          can_manage_menu:
-            roleData.can_manage_menu ?? false,
-
-          can_manage_pricing:
-            roleData.can_manage_pricing ?? false,
-
-          can_manage_orders:
-            roleData.can_manage_orders ?? false,
-
-          can_manage_team:
-            roleData.can_manage_team ?? false,
-
-          can_manage_settings:
-            roleData.can_manage_settings ?? false,
-
-          can_manage_qr_studio:
-            roleData.can_manage_qr_studio ?? false,
-          can_manage_branches:
-            roleData.can_manage_branches ?? false,
+          can_view_dashboard: Boolean(record.can_view_dashboard),
+          can_view_reports: Boolean(record.can_view_reports),
+          can_manage_menu: Boolean(record.can_manage_menu),
+          can_manage_pricing: Boolean(record.can_manage_pricing),
+          can_manage_orders: Boolean(record.can_manage_orders),
+          can_manage_team: Boolean(record.can_manage_team),
+          can_manage_settings: Boolean(record.can_manage_settings),
+          can_manage_qr_studio: Boolean(record.can_manage_qr_studio),
+          can_manage_public_menu_studio: Boolean(record.can_manage_public_menu_studio),
+          can_manage_branches: Boolean(record.can_manage_branches),
         });
       } else {
         setPermissions(defaultPermissions);
@@ -494,6 +488,7 @@ export default function DashboardLayout({
             can_manage_team: true,
             can_manage_settings: true,
             can_manage_qr_studio: true,
+            can_manage_public_menu_studio: true,
             can_manage_branches: true,
           });
           return;
@@ -506,22 +501,28 @@ export default function DashboardLayout({
 
         const { data: roleData } = await supabase
           .from('restaurant_roles')
-          .select('can_view_dashboard, can_view_reports, can_manage_menu, can_manage_pricing, can_manage_orders, can_manage_team, can_manage_settings, can_manage_qr_studio, can_manage_branches')
+          .select('*')
           .eq('id', membership.position_id)
           .eq('restaurant_id', restaurant.id)
           .maybeSingle();
 
-        setPermissions(roleData ? {
-          can_view_dashboard: roleData.can_view_dashboard ?? false,
-          can_view_reports: roleData.can_view_reports ?? false,
-          can_manage_menu: roleData.can_manage_menu ?? false,
-          can_manage_pricing: roleData.can_manage_pricing ?? false,
-          can_manage_orders: roleData.can_manage_orders ?? false,
-          can_manage_team: roleData.can_manage_team ?? false,
-          can_manage_settings: roleData.can_manage_settings ?? false,
-          can_manage_qr_studio: roleData.can_manage_qr_studio ?? false,
-          can_manage_branches: roleData.can_manage_branches ?? false,
-        } : defaultPermissions);
+        if (roleData) {
+          const record = roleData as Record<string, unknown>;
+          setPermissions({
+            can_view_dashboard: Boolean(record.can_view_dashboard),
+            can_view_reports: Boolean(record.can_view_reports),
+            can_manage_menu: Boolean(record.can_manage_menu),
+            can_manage_pricing: Boolean(record.can_manage_pricing),
+            can_manage_orders: Boolean(record.can_manage_orders),
+            can_manage_team: Boolean(record.can_manage_team),
+            can_manage_settings: Boolean(record.can_manage_settings),
+            can_manage_qr_studio: Boolean(record.can_manage_qr_studio),
+            can_manage_public_menu_studio: Boolean(record.can_manage_public_menu_studio),
+            can_manage_branches: Boolean(record.can_manage_branches),
+          });
+        } else {
+          setPermissions(defaultPermissions);
+        }
       },
     });
   }, [restaurant?.id]);
@@ -594,6 +595,16 @@ export default function DashboardLayout({
             }]
           : []),
 
+    ...(permissions.can_manage_public_menu_studio
+          ? [{
+              name: 'Public Menu Studio',
+              href: '/dashboard/public-menu-studio',
+              icon: Palette,
+              type: 'link' as const,
+              locked: !subscriptionAllowsPath('/dashboard/public-menu-studio'),
+            }]
+          : []),
+
     ...(permissions.can_manage_team
     ? [{
         name: 'Team Management',
@@ -661,6 +672,8 @@ export default function DashboardLayout({
                 ? 'Pricing & promotions access restricted'
                 : pathname.startsWith('/dashboard/settings')
                   ? 'Settings access restricted'
+                  : pathname.startsWith('/dashboard/public-menu-studio')
+                    ? 'Public Menu Studio access restricted'
                   : pathname.startsWith('/dashboard/qr')
                     ? 'QR Studio access restricted'
                     : 'Access restricted';
@@ -694,7 +707,7 @@ export default function DashboardLayout({
         const content = (
           <>
             <span
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-base transition"
+              className="relative z-10 flex h-8 w-8 items-center justify-center rounded-lg text-base transition-transform duration-200 group-hover:scale-105"
               style={{
                 background: active
                   ? theme.portal_accent
@@ -710,11 +723,11 @@ export default function DashboardLayout({
               <item.icon className="h-4 w-4" />
             </span>
 
-            <span>{item.name}</span>
+            <span className="relative z-10 truncate">{item.name}</span>
 
             {item.type === 'coming-soon' ? (
               <span
-                className="ml-auto rounded-full px-2 py-1 text-[8px] font-black uppercase tracking-[0.08em]"
+                className="relative z-10 ml-auto rounded-full px-2 py-1 text-[8px] font-black uppercase tracking-[0.08em]"
                 style={{
                   background: `${theme.portal_text}10`,
                   color: `${theme.portal_text}65`,
@@ -723,11 +736,12 @@ export default function DashboardLayout({
                 Coming Soon
               </span>
             ) : item.locked ? (
-              <Lock className="ml-auto h-3.5 w-3.5 opacity-60" />
+              <Lock className="relative z-10 ml-auto h-3.5 w-3.5 opacity-60" />
             ) : (
               active && (
-                <span
-                  className="ml-auto h-1.5 w-1.5 rounded-full"
+                <motion.span
+                  layoutId={mobile ? 'workspace-nav-dot-mobile' : 'workspace-nav-dot'}
+                  className="relative z-10 ml-auto h-1.5 w-1.5 rounded-full"
                   style={{
                     background: theme.portal_accent,
                   }}
@@ -761,16 +775,21 @@ export default function DashboardLayout({
                 setMobileOpen(false);
               }
             }}
-            className="group flex items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-semibold transition"
+            className="group relative flex items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-semibold transition-colors"
             style={{
-              background: active
-                ? `${theme.portal_accent}18`
-                : 'transparent',
               color: active
                 ? theme.portal_accent
                 : theme.portal_text,
             }}
           >
+            {active && (
+              <motion.span
+                layoutId={mobile ? 'workspace-nav-pill-mobile' : 'workspace-nav-pill'}
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                className="absolute inset-0 rounded-xl"
+                style={{ background: `${theme.portal_accent}18` }}
+              />
+            )}
             {content}
           </Link>
         );
@@ -786,6 +805,7 @@ export default function DashboardLayout({
    */
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="min-h-screen" style={{ background: theme.portal_background, color: theme.portal_text }}>
 
       {/* MOBILE HEADER */}
@@ -1054,7 +1074,19 @@ export default function DashboardLayout({
                 )}
               </button>
 
-              {settingsExpanded && renderSettingsNavigation()}
+              <AnimatePresence initial={false}>
+                {settingsExpanded && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.2 }}
+                    className="overflow-hidden"
+                  >
+                    {renderSettingsNavigation()}
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           )}
 
@@ -1144,9 +1176,16 @@ export default function DashboardLayout({
 
       {/* MOBILE SIDEBAR */}
 
+      <AnimatePresence>
       {mobileOpen && (
 
-        <div className="fixed inset-0 z-40 lg:hidden">
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2 }}
+          className="fixed inset-0 z-40 lg:hidden"
+        >
 
           <button
             aria-label="Close menu"
@@ -1154,7 +1193,14 @@ export default function DashboardLayout({
             className="absolute inset-0 bg-[#151923]/30 backdrop-blur-sm"
           />
 
-          <aside className="absolute bottom-0 left-0 top-[70px] max-h-[calc(100dvh-70px)] w-[min(280px,88vw)] overflow-y-auto overscroll-contain border-r p-4 shadow-2xl" style={{ borderColor: theme.portal_border, background: theme.portal_surface }}>
+          <motion.aside
+            initial={{ x: '-100%' }}
+            animate={{ x: 0 }}
+            exit={{ x: '-100%' }}
+            transition={{ type: 'spring', stiffness: 360, damping: 34 }}
+            className="absolute bottom-0 left-0 top-[70px] max-h-[calc(100dvh-70px)] w-[min(280px,88vw)] overflow-y-auto overscroll-contain border-r p-4 shadow-2xl"
+            style={{ borderColor: theme.portal_border, background: theme.portal_surface }}
+          >
 
             <div className="mb-5">
               <div
@@ -1362,23 +1408,31 @@ export default function DashboardLayout({
 
             </div>
 
-          </aside>
+          </motion.aside>
 
-        </div>
+        </motion.div>
 
       )}
+      </AnimatePresence>
 
 
       {/* PAGE CONTENT */}
 
       <main className="min-h-screen lg:ml-[270px]">
 
-        <div className="pt-[70px] lg:pt-0">
+        <motion.div
+          key={pathname}
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+          className="pt-[70px] lg:pt-0"
+        >
           {children}
-        </div>
+        </motion.div>
 
       </main>
 
     </div>
+    </MotionConfig>
   );
 }

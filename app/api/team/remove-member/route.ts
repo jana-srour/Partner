@@ -167,12 +167,13 @@ export async function POST(req: Request) {
       success: true,
     });
 
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json(
       {
         error:
-          err.message ||
-          'Internal Server Error.',
+          err instanceof Error
+            ? err.message
+            : 'Internal Server Error.',
       },
       { status: 500 }
     );

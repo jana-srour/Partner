@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Activity,
   BarChart3,
@@ -740,7 +741,7 @@ export default function DashboardPage() {
     return (
       <PlanRequired
         featureName="Dashboard"
-        requiredPlan="Pro"
+        requiredPlan="Pro or Enterprise"
       />
     );
   }
@@ -972,14 +973,19 @@ export default function DashboardPage() {
     >
       <main className="mx-auto max-w-[1500px] px-4 py-7 sm:px-6 lg:px-8">
         {/* HEADER */}
-        <header className="mb-7 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+        <motion.header
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.35 }}
+          className="mb-7 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between"
+        >
           <div>
             <div
               className="flex items-center gap-2 text-[9px] font-black uppercase tracking-[0.2em]"
               style={{ color: 'var(--portal-accent)' }}
             >
               <span
-                className="h-2 w-2 rounded-full"
+                className="h-2 w-2 rounded-full animate-pulse"
                 style={{ background: 'var(--portal-accent)' }}
               />
               Live operations
@@ -1001,13 +1007,13 @@ export default function DashboardPage() {
             href={publicMenuUrl}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center justify-center rounded-xl px-5 py-3 text-xs font-bold text-white transition hover:opacity-90"
+            className="inline-flex items-center justify-center rounded-xl px-5 py-3 text-xs font-bold text-white transition hover:opacity-90 active:scale-[0.98]"
             style={{ background: 'var(--portal-accent)' }}
           >
             Open public menu
             <span className="ml-2">↗</span>
           </a>
-        </header>
+        </motion.header>
 
         {liveError && (
           <div className="mb-5 rounded-xl border border-[#E7E4DE] bg-[#F7F5F1] p-3 text-sm text-[#A85C4A]">
@@ -1054,13 +1060,17 @@ export default function DashboardPage() {
               detail: `${newOrders} new · ${preparing} preparing`,
               icon: Activity,
             },
-          ].map((card) => {
+          ].map((card, idx) => {
             const Icon = card.icon;
 
             return (
-              <div
+              <motion.div
                 key={card.label}
-                className="rounded-2xl border p-5 shadow-sm"
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3, delay: idx * 0.04 }}
+                whileHover={{ y: -3 }}
+                className="rounded-2xl border p-5 shadow-sm transition-shadow hover:shadow-md"
                 style={{
                   borderColor: 'var(--portal-border)',
                   background: 'var(--portal-surface)',
@@ -1098,13 +1108,18 @@ export default function DashboardPage() {
                     <Icon className="h-4 w-4" />
                   </div>
                 </div>
-              </div>
+              </motion.div>
             );
           })}
         </section>
 
         {/* PROFESSIONAL ANALYTICS */}
-        <section className="mt-6">
+        <motion.section
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.38, delay: 0.16 }}
+          className="mt-6"
+        >
           <div
             className="overflow-hidden rounded-3xl border shadow-sm"
             style={{
@@ -1617,7 +1632,7 @@ export default function DashboardPage() {
               </div>
             </div>
           </div>
-        </section>
+        </motion.section>
 
         {/* ORDER HEALTH */}
         <section className="mt-6 grid gap-5 lg:grid-cols-[1.3fr_0.7fr]">

@@ -14,12 +14,17 @@ import {
 import { supabase } from '@/lib/supabase';
 import { subscribeRestaurantRealtime } from '@/lib/live-sync';
 import { DashboardLoader } from '@/app/dashboard/components/dashboard-loader';
+import { PlanRequired } from '@/app/dashboard/components/plan-required';
+import {
+  subscriptionAllows,
+  type BillingPlan,
+  type SubscriptionStatus,
+} from '@/lib/billing/plans';
 import {
   applyRestaurantTheme,
   defaultRestaurantTheme,
   loadRestaurantTheme,
   normalizeRestaurantTheme,
-  resetStoredRestaurantTheme,
   restaurantThemeOptions,
   saveRestaurantTheme,
   subscribeRestaurantTheme,
@@ -126,6 +131,9 @@ export default function SettingsPage() {
 
   const [loading, setLoading] =
     useState(true);
+
+  const [planAllowed, setPlanAllowed] =
+    useState(false);
 
   const [saving, setSaving] =
     useState(false);
@@ -257,6 +265,22 @@ export default function SettingsPage() {
       setRestaurantId(
         membership.restaurant_id
       );
+
+      const { data: subscription } = await supabase
+        .from('restaurant_subscriptions')
+        .select('plan_code, status, trial_ends_at')
+        .eq('restaurant_id', membership.restaurant_id)
+        .maybeSingle();
+
+      const allowed = subscriptionAllows(
+        subscription as {
+          plan_code: BillingPlan;
+          status: SubscriptionStatus;
+          trial_ends_at: string;
+        } | null,
+        'settings'
+      );
+      setPlanAllowed(allowed);
 
       const { data: restaurant } =
         await supabase
@@ -950,10 +974,6 @@ export default function SettingsPage() {
     setThemeSaving(true);
     setThemeMessage('');
 
-    resetStoredRestaurantTheme(
-      resolvedRestaurantId
-    );
-
     const result =
       await saveRestaurantTheme(
         supabase,
@@ -1043,6 +1063,19 @@ export default function SettingsPage() {
 
   if (loading) {
     return <DashboardLoader />;
+  }
+
+  if (!planAllowed) {
+    return (
+      <PlanRequired
+        featureName={
+          isAppearancePage
+            ? 'Workspace Appearance'
+            : 'Workspace Settings'
+        }
+        requiredPlan="Starter, Pro, or Enterprise"
+      />
+    );
   }
 
   return (

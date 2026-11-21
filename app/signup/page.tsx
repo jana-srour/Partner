@@ -440,7 +440,7 @@ export default function SignUpPage() {
 
 
               <p className="mt-7 text-sm xl:text-base leading-7 text-white/40 max-w-lg">
-                Create your PARTNER workspace and get seven days of full access
+                Create your PARTNER workspace and get 15 days of free full access
                 to explore the platform, build your menu and start running your
                 restaurant operations.
               </p>
@@ -713,7 +713,7 @@ export default function SignUpPage() {
                   </h2>
 
                   <p className="mt-2.5 text-xs leading-5 text-white/35">
-                    Create your restaurant account and get <span className="text-[#C9A76A] font-semibold">7 days of full access</span> to Partner.
+                    Create your restaurant account and get <span className="text-[#C9A76A] font-semibold">15 days of free full access</span> to Partner.
                     No payment is required to start.
                   </p>
 

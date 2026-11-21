@@ -1,6 +1,7 @@
 ﻿'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import { QRCodeSVG } from 'qrcode.react';
 import { supabase } from '@/lib/supabase';
 import { notifyRestaurantRealtimeSync, subscribeRestaurantRealtime } from '@/lib/live-sync';
@@ -587,7 +588,7 @@ export default function QRStudioPage() {
     return (
       <PlanRequired
         featureName="QR Studio"
-        requiredPlan="Starter"
+        requiredPlan="Starter, Pro, or Enterprise"
       />
     );
   }
@@ -970,7 +971,7 @@ export default function QRStudioPage() {
           error
         );
 
-        alert(
+        setSaveMessage(
           'Could not download the design. Please try again.'
         );
       }
@@ -1224,7 +1225,7 @@ export default function QRStudioPage() {
           () => {
             cleanup();
 
-            alert(
+            setSaveMessage(
               'Could not prepare the design for printing. Please try again.'
             );
           };
@@ -1240,7 +1241,7 @@ export default function QRStudioPage() {
           error
         );
 
-        alert(
+        setSaveMessage(
           'Could not prepare the design for printing. Please try again.'
         );
       }
@@ -1403,7 +1404,10 @@ style={{ backgroundColor: 'var(--portal-accent)' }}
 
       <main className="mx-auto max-w-[1500px] px-4 py-5 lg:px-8">
 
-        <div
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.32 }}
   className="grid min-h-[calc(100vh-126px)] overflow-hidden rounded-[30px] border shadow-[0_25px_80px_rgba(32,37,52,0.07)] lg:grid-cols-[400px_1fr]"
   style={{
     borderColor: 'var(--portal-border)',
@@ -2202,7 +2206,7 @@ style={{
 
           </section>
 
-        </div>
+        </motion.div>
 
       </main>
 
@@ -2779,9 +2783,9 @@ function ColorPicker({
       <div className="mt-3 flex flex-wrap gap-2">
 
         {suggestions.map(
-          (color) => (
+          (color, index) => (
             <button
-              key={color}
+              key={`${color}-${index}`}
               onClick={() =>
                 onChange(
                   color

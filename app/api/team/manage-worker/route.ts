@@ -232,11 +232,11 @@ export async function POST(req: Request) {
       { status: 400 }
     );
 
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('TEAM MANAGEMENT ERROR:', err);
 
     return NextResponse.json(
-      { error: err.message || 'Internal Server Error.' },
+      { error: err instanceof Error ? err.message : 'Internal Server Error.' },
       { status: 500 }
     );
   }

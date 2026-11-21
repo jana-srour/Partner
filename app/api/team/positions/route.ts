@@ -104,12 +104,13 @@ export async function GET(req: Request) {
       positions: positions || [],
     });
 
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json(
       {
         error:
-          err.message ||
-          'Internal Server Error.',
+          err instanceof Error
+            ? err.message
+            : 'Internal Server Error.',
       },
       { status: 500 }
     );
@@ -253,12 +254,13 @@ export async function POST(req: Request) {
       position,
     });
 
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json(
       {
         error:
-          err.message ||
-          'Internal Server Error.',
+          err instanceof Error
+            ? err.message
+            : 'Internal Server Error.',
       },
       { status: 500 }
     );

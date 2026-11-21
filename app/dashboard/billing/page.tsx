@@ -11,8 +11,10 @@ import {
 import { initializePaddle } from '@paddle/paddle-js';
 import { supabase } from '@/lib/supabase';
 import {
+  TRIAL_DAYS,
   billingFeatureLabels,
   billingPlans,
+  formatTeamMemberAllowance,
   type BillingFeature,
   type BillingPlan,
   type SubscriptionStatus,
@@ -49,6 +51,8 @@ export default function BillingPage() {
 
   const [pendingBillingInterval, setPendingBillingInterval] =
     useState<BillingInterval | null>(null);
+
+  const [billingError, setBillingError] = useState<string | null>(null);
 
   useEffect(() => {
     let channel:
@@ -230,6 +234,7 @@ export default function BillingPage() {
 
     setPendingPlan(null);
     setPendingBillingInterval(null);
+    setBillingError(null);
 
     try {
       setLoading(true);
@@ -317,7 +322,7 @@ export default function BillingPage() {
         error
       );
 
-      alert(
+      setBillingError(
         error instanceof Error
           ? error.message
           : 'Unable to start Paddle Checkout.'
@@ -329,6 +334,7 @@ export default function BillingPage() {
 
   const openBillingPortal = async () => {
     try {
+      setBillingError(null);
       setPortalLoading(true);
 
       const {
@@ -373,7 +379,7 @@ export default function BillingPage() {
         error
       );
 
-      alert(
+      setBillingError(
         error instanceof Error
           ? error.message
           : 'Unable to open billing management.'
@@ -455,8 +461,8 @@ export default function BillingPage() {
                   color: 'var(--portal-muted)',
                 }}
               >
-                Every new restaurant starts with seven
-                days of full access. After the trial,
+                Every new restaurant starts with {TRIAL_DAYS} days
+                of free full access. After the trial,
                 choose a plan to keep the features your
                 team needs.
               </p>
@@ -507,6 +513,27 @@ export default function BillingPage() {
             </div>
           </div>
         </header>
+
+        {billingError && (
+          <div
+            className="mb-6 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm font-semibold"
+            style={{
+              borderColor: 'rgba(239,68,68,0.35)',
+              background: 'rgba(239,68,68,0.08)',
+              color: '#DC2626',
+            }}
+          >
+            <span>{billingError}</span>
+            <button
+              type="button"
+              onClick={() => setBillingError(null)}
+              className="rounded-lg p-1 hover:bg-black/5"
+              aria-label="Dismiss billing error"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
 
         <div className="mb-6 flex justify-center">
           <div
@@ -670,6 +697,17 @@ export default function BillingPage() {
                   >
                     {details.discount}
                   </p>
+                </div>
+
+                <div
+                  className="mt-4 rounded-xl border px-3.5 py-2.5 text-xs font-bold"
+                  style={{
+                    borderColor: 'var(--portal-border)',
+                    background: 'var(--portal-accent-soft)',
+                    color: 'var(--portal-accent)',
+                  }}
+                >
+                  {formatTeamMemberAllowance(details.teamMemberLimit)}
                 </div>
 
                 <ul className="mt-6 flex-1 space-y-3 text-sm">

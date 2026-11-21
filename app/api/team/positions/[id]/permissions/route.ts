@@ -171,6 +171,11 @@ export async function GET(
             position.can_manage_qr_studio
           ),
 
+        can_manage_public_menu_studio:
+          Boolean(
+            position.can_manage_public_menu_studio
+          ),
+
         can_manage_branches:
           Boolean(
             position.can_manage_branches
@@ -178,7 +183,7 @@ export async function GET(
       },
     });
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error(
       'POSITION PERMISSIONS GET ERROR:',
       error
@@ -187,8 +192,9 @@ export async function GET(
     return NextResponse.json(
       {
         error:
-          error?.message ||
-          'Internal server error.',
+          error instanceof Error
+            ? error.message
+            : 'Internal server error.',
       },
       { status: 500 }
     );
@@ -436,6 +442,11 @@ export async function PATCH(
           body?.can_manage_qr_studio
         ),
 
+      can_manage_public_menu_studio:
+        Boolean(
+          body?.can_manage_public_menu_studio
+        ),
+
       can_manage_branches:
         branchFeatureAllowed && Boolean(
           body?.can_manage_branches
@@ -467,10 +478,14 @@ export async function PATCH(
         updateError
       );
 
+      const isMissingStudioColumn =
+        updateError.message?.includes('can_manage_public_menu_studio');
+
       return NextResponse.json(
         {
-          error:
-            updateError.message,
+          error: isMissingStudioColumn
+            ? 'Missing database column can_manage_public_menu_studio on restaurant_roles. Please run the latest Supabase SQL migration query.'
+            : updateError.message,
         },
         { status: 400 }
       );
@@ -481,7 +496,7 @@ export async function PATCH(
       position: updatedPosition,
     });
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error(
       'POSITION PERMISSIONS ERROR:',
       error
@@ -490,8 +505,9 @@ export async function PATCH(
     return NextResponse.json(
       {
         error:
-          error?.message ||
-          'Internal server error.',
+          error instanceof Error
+            ? error.message
+            : 'Internal server error.',
       },
       { status: 500 }
     );

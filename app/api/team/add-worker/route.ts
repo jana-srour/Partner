@@ -2,7 +2,9 @@ import { createClient } from '@supabase/supabase-js';
 import { NextResponse } from 'next/server';
 import { canManageTeam } from '@/lib/team-permissions';
 import {
+  getTeamMemberLimit,
   subscriptionAllows,
+  teamLimitReached,
   type BillingPlan,
   type SubscriptionStatus,
 } from '@/lib/billing/plans';
@@ -208,7 +210,7 @@ export async function POST(req: Request) {
       'team'
     )) {
       return NextResponse.json(
-        { error: 'Team Management requires an active Pro or Enterprise plan.' },
+        { error: 'Team Management requires an active Starter, Pro, or Enterprise plan.' },
         { status: 403 }
       );
     }
@@ -228,8 +230,8 @@ export async function POST(req: Request) {
     }
 
     if (
-      subscription?.plan_code === 'pro' &&
-      subscription.status === 'active'
+      subscription?.status === 'active' &&
+      (subscription.plan_code === 'starter' || subscription.plan_code === 'pro')
     ) {
       const { count: memberCount, error: memberCountError } =
         await supabaseAdmin
@@ -244,9 +246,18 @@ export async function POST(req: Request) {
         );
       }
 
-      if ((memberCount || 0) >= 3) {
+      const planCode = subscription.plan_code as BillingPlan;
+      const limit = getTeamMemberLimit(planCode);
+
+      if (teamLimitReached(planCode, memberCount || 0)) {
+        const additional = limit ? Math.max(0, limit - 1) : 0;
+        const planLabel = planCode === 'starter' ? 'Starter' : 'Pro';
         return NextResponse.json(
-          { error: 'The Pro plan supports the owner plus 2 additional team members.' },
+          {
+            error: `The ${planLabel} plan supports the owner plus ${additional} additional ${
+              additional === 1 ? 'person' : 'persons'
+            } (${limit} total accounts). Upgrade your plan to add more members.`,
+          },
           { status: 403 }
         );
       }

@@ -167,14 +167,15 @@ export async function POST(req: Request) {
       message: 'Position removed successfully.'
     });
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('REMOVE POSITION ERROR:', error);
 
     return NextResponse.json(
       {
         error:
-          error?.message ||
-          'Internal server error.'
+          error instanceof Error
+            ? error.message
+            : 'Internal server error.'
       },
       { status: 500 }
     );
