@@ -14,6 +14,11 @@ import { supabase } from '@/lib/supabase';
 import { subscribeRestaurantRealtime, subscribeRestaurantSync } from '@/lib/live-sync';
 import {
   defaultPublicMenuDesign,
+  ensureReadableAccentColor,
+  ensureReadableMutedColor,
+  ensureReadableTextColor,
+  getContrastTextColor,
+  isLightColor,
   loadPublicMenuDesign,
   subscribePublicMenuDesign,
   type HeroElementId,
@@ -139,16 +144,6 @@ interface CartItem extends MenuItem {
 type OrderingOption = 'dine_in' | 'delivery';
 
 const defaultOrderingOptions: OrderingOption[] = ['dine_in', 'delivery'];
-
-function getContrastText(hex: string) {
-  const clean = (hex || '').replace('#', '').trim();
-  if (clean.length !== 6) return '#FFFFFF';
-  const r = parseInt(clean.substring(0, 2), 16);
-  const g = parseInt(clean.substring(2, 4), 16);
-  const b = parseInt(clean.substring(4, 6), 16);
-  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return luminance > 0.58 ? '#171A24' : '#FFFFFF';
-}
 
 export default function PublicMenuPage() {
   const params = useParams();
@@ -1273,14 +1268,38 @@ export default function PublicMenuPage() {
   // ==================================================
 
   const hasHeroCover = Boolean(design.cover_image_url && !brokenImages['hero-cover']);
-  const heroContrast = hasHeroCover ? '#FFFFFF' : getContrastText(design.hero_bg_color);
-  const heroIsDark = heroContrast === '#FFFFFF';
-  const heroMutedColor = heroIsDark ? 'rgba(255,255,255,0.78)' : 'rgba(23,26,36,0.72)';
-  const heroGlassBg = heroIsDark ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.72)';
-  const heroGlassBorder = heroIsDark ? 'rgba(255,255,255,0.18)' : 'rgba(23,26,36,0.14)';
+  const heroContrast = hasHeroCover
+    ? '#FFFFFF'
+    : ensureReadableTextColor(design.text_color, design.hero_bg_color);
+  const heroIsDark = hasHeroCover || !isLightColor(design.hero_bg_color);
+  const heroMutedColor = heroIsDark ? 'rgba(255,255,255,0.78)' : 'rgba(20,23,32,0.72)';
+  const heroGlassBg = heroIsDark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.78)';
+  const heroGlassBorder = heroIsDark ? 'rgba(255,255,255,0.20)' : 'rgba(20,23,32,0.14)';
+  const heroAccent = hasHeroCover
+    ? ensureReadableAccentColor(design.accent_color, '#141720')
+    : ensureReadableAccentColor(design.accent_color, design.hero_bg_color);
+  const heroOverlayAccent = ensureReadableAccentColor(design.accent_color, '#10141E');
 
-  const buttonText =
-    design.button_text_color || getContrastText(design.accent_color);
+  const pageText = ensureReadableTextColor(design.text_color, design.bg_color);
+  const pageMuted = ensureReadableMutedColor(design.muted_text_color, design.bg_color);
+  const pageAccent = ensureReadableAccentColor(design.accent_color, design.bg_color);
+
+  const surfaceBgForText =
+    design.card_style === 'minimal-luxe' ? design.bg_color : design.surface_color;
+  const surfaceText = ensureReadableTextColor(design.text_color, surfaceBgForText);
+  const surfaceMuted = ensureReadableMutedColor(design.muted_text_color, surfaceBgForText);
+  const surfaceAccent = ensureReadableAccentColor(design.accent_color, surfaceBgForText);
+
+  const solidSurfaceText = ensureReadableTextColor(design.text_color, design.surface_color);
+  const solidSurfaceMuted = ensureReadableMutedColor(design.muted_text_color, design.surface_color);
+  const solidSurfaceAccent = ensureReadableAccentColor(design.accent_color, design.surface_color);
+
+  const footerContrast = getContrastTextColor(design.hero_bg_color);
+
+  const buttonText = ensureReadableTextColor(
+    design.button_text_color || getContrastTextColor(design.accent_color),
+    design.accent_color
+  );
   const accentSoftBg = `${design.accent_color}1C`;
   const accentGradient = `linear-gradient(135deg, ${design.accent_color}, ${design.secondary_accent_color})`;
 
@@ -1364,7 +1383,7 @@ export default function PublicMenuPage() {
         className="min-h-screen flex items-center justify-center px-6"
         style={{
           background: design.bg_color,
-          color: design.text_color,
+          color: pageText,
           fontFamily: 'var(--font-public-sans), system-ui, sans-serif',
         }}
       >
@@ -1409,7 +1428,7 @@ export default function PublicMenuPage() {
         className="min-h-screen flex items-center justify-center px-6"
         style={{
           background: design.bg_color,
-          color: design.text_color,
+          color: pageText,
           fontFamily: 'var(--font-public-sans), system-ui, sans-serif',
         }}
       >
@@ -1419,18 +1438,18 @@ export default function PublicMenuPage() {
             style={{
               borderColor: design.border_color,
               background: design.surface_color,
-              color: design.accent_color,
+              color: solidSurfaceAccent,
             }}
           >
             <UtensilsCrossed className="w-7 h-7" />
           </div>
           <h1
             className="mt-5 text-2xl font-black"
-            style={{ fontFamily: headingFont }}
+            style={{ fontFamily: headingFont, color: pageText }}
           >
             Menu not found
           </h1>
-          <p className="mt-2 text-sm" style={{ color: design.muted_text_color }}>
+          <p className="mt-2 text-sm" style={{ color: pageMuted }}>
             We could not find a restaurant menu at this address.
           </p>
         </div>
@@ -1532,7 +1551,7 @@ export default function PublicMenuPage() {
               color: heroContrast,
             }}
           >
-            <Phone className="h-3.5 w-3.5 shrink-0" style={{ color: design.accent_color }} />
+            <Phone className="h-3.5 w-3.5 shrink-0" style={{ color: heroAccent }} />
             <span>Call</span>
           </a>
         )}
@@ -1547,7 +1566,7 @@ export default function PublicMenuPage() {
               color: heroContrast,
             }}
           >
-            <Smartphone className="h-3.5 w-3.5 shrink-0" style={{ color: design.accent_color }} />
+            <Smartphone className="h-3.5 w-3.5 shrink-0" style={{ color: heroAccent }} />
             <span>Mobile</span>
           </a>
         )}
@@ -1564,7 +1583,7 @@ export default function PublicMenuPage() {
               color: heroContrast,
             }}
           >
-            <MessageCircle className="h-3.5 w-3.5 shrink-0" style={{ color: design.accent_color }} />
+            <MessageCircle className="h-3.5 w-3.5 shrink-0" style={{ color: heroAccent }} />
             <span>WhatsApp</span>
           </a>
         )}
@@ -1585,7 +1604,7 @@ export default function PublicMenuPage() {
               color: heroContrast,
             }}
           >
-            <Globe className="h-3.5 w-3.5 shrink-0" style={{ color: design.accent_color }} />
+            <Globe className="h-3.5 w-3.5 shrink-0" style={{ color: heroAccent }} />
             <span>Website</span>
           </a>
         )}
@@ -1600,7 +1619,7 @@ export default function PublicMenuPage() {
               color: heroContrast,
             }}
           >
-            <Mail className="h-3.5 w-3.5 shrink-0" style={{ color: design.accent_color }} />
+            <Mail className="h-3.5 w-3.5 shrink-0" style={{ color: heroAccent }} />
             <span>Email</span>
           </a>
         )}
@@ -1655,7 +1674,7 @@ export default function PublicMenuPage() {
             color: heroContrast,
           }}
         >
-          <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: design.accent_color }} />
+          <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: heroAccent }} />
           <span>Specials</span>
         </motion.button>
       )}
@@ -1790,7 +1809,7 @@ export default function PublicMenuPage() {
             initial={isSubtle ? false : { opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.45, delay: 0.28 }}
-            className={`mt-6 grid grid-cols-3 gap-3 sm:gap-5 rounded-2xl border px-5 py-3.5 backdrop-blur-md ${
+            className={`mt-6 grid grid-cols-3 gap-2 sm:gap-5 rounded-2xl border px-3 sm:px-5 py-3.5 backdrop-blur-md overflow-hidden ${
               centered ? 'mx-auto max-w-md w-full' : 'max-w-md w-full'
             }`}
             style={{
@@ -1799,23 +1818,23 @@ export default function PublicMenuPage() {
               color: heroContrast,
             }}
           >
-            <div>
-              <p className="text-lg sm:text-xl font-black tabular-nums" style={{ color: design.accent_color }}>
+            <div className="min-w-0">
+              <p className="text-base sm:text-xl font-black tabular-nums break-words" style={{ color: heroAccent }}>
                 {branchFilteredItems.length}
               </p>
-              <p className="text-[10px] font-bold uppercase tracking-wider opacity-70">Dishes</p>
+              <p className="text-[10px] font-bold uppercase tracking-wider opacity-70 truncate">Dishes</p>
             </div>
-            <div>
-              <p className="text-lg sm:text-xl font-black tabular-nums" style={{ color: design.accent_color }}>
+            <div className="min-w-0">
+              <p className="text-base sm:text-xl font-black tabular-nums break-words" style={{ color: heroAccent }}>
                 {visibleCategoryCount}
               </p>
-              <p className="text-[10px] font-bold uppercase tracking-wider opacity-70">Sections</p>
+              <p className="text-[10px] font-bold uppercase tracking-wider opacity-70 truncate">Sections</p>
             </div>
-            <div>
-              <p className="text-lg sm:text-xl font-black tabular-nums" style={{ color: design.accent_color }}>
+            <div className="min-w-0">
+              <p className="text-base sm:text-xl font-black tabular-nums break-words" style={{ color: heroAccent }}>
                 {discountedDishes.length}
               </p>
-              <p className="text-[10px] font-bold uppercase tracking-wider opacity-70">Specials</p>
+              <p className="text-[10px] font-bold uppercase tracking-wider opacity-70 truncate">Specials</p>
             </div>
           </motion.div>
         );
@@ -1962,7 +1981,7 @@ export default function PublicMenuPage() {
                         color: heroContrast,
                       }}
                     >
-                      <Store className="h-3.5 w-3.5 shrink-0" style={{ color: design.accent_color }} />
+                      <Store className="h-3.5 w-3.5 shrink-0" style={{ color: heroAccent }} />
                       <span>{activeBranch.name}</span>
                     </button>
                   )}
@@ -2055,7 +2074,7 @@ export default function PublicMenuPage() {
                             />
                             <div className="absolute inset-x-0 bottom-0 p-3.5 text-white">
                               <p className="text-sm font-black line-clamp-1">{dish.name}</p>
-                              <p className="text-xs font-black tabular-nums" style={{ color: design.accent_color }}>
+                              <p className="text-xs font-black tabular-nums break-words [overflow-wrap:anywhere]" style={{ color: heroOverlayAccent }}>
                                 {restaurant.currency}
                                 {formatPrice(getDiscountedPrice(dish, getActiveSizeForItem(dish)))}
                               </p>
@@ -2152,8 +2171,8 @@ export default function PublicMenuPage() {
                                 {heroVisualDishes[0].name}
                               </p>
                               <p
-                                className="mt-1 text-xs font-black tabular-nums"
-                                style={{ color: design.accent_color }}
+                                className="mt-1 text-xs font-black tabular-nums break-words [overflow-wrap:anywhere]"
+                                style={{ color: heroOverlayAccent }}
                               >
                                 {restaurant.currency}
                                 {formatPrice(
@@ -2219,8 +2238,8 @@ export default function PublicMenuPage() {
                                 {dish.name}
                               </p>
                               <p
-                                className="mt-0.5 text-xs font-black tabular-nums"
-                                style={{ color: design.accent_color }}
+                                className="mt-0.5 text-xs font-black tabular-nums break-words [overflow-wrap:anywhere]"
+                                style={{ color: heroOverlayAccent }}
                               >
                                 {restaurant.currency}
                                 {formatPrice(
@@ -2256,7 +2275,7 @@ export default function PublicMenuPage() {
                           <div>
                             <p
                               className="text-[10px] font-black uppercase tracking-[0.2em]"
-                              style={{ color: design.accent_color }}
+                              style={{ color: heroAccent }}
                             >
                               Fresh From Kitchen
                             </p>
@@ -2271,13 +2290,13 @@ export default function PublicMenuPage() {
 
                         <div className="grid grid-cols-2 gap-3">
                           <div
-                            className="rounded-2xl border p-4"
+                            className="rounded-2xl border p-4 min-w-0"
                             style={{ borderColor: heroGlassBorder }}
                           >
                             <p className="text-[11px] font-bold opacity-70">Available Dishes</p>
                             <p
-                              className="mt-1 text-2xl font-black tabular-nums"
-                              style={{ color: design.accent_color }}
+                              className="mt-1 text-2xl font-black tabular-nums break-words"
+                              style={{ color: heroAccent }}
                             >
                               {branchFilteredItems.length}
                             </p>
@@ -2329,7 +2348,7 @@ export default function PublicMenuPage() {
                       color:
                         selectedCategory === 'all'
                           ? buttonText
-                          : design.text_color,
+                          : pageText,
                     }}
                   >
                     {selectedCategory === 'all' && (
@@ -2355,7 +2374,7 @@ export default function PublicMenuPage() {
                         onClick={() => scrollToCategory(category.id)}
                         className="relative shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold whitespace-nowrap transition-colors"
                         style={{
-                          color: isSelected ? buttonText : design.text_color,
+                          color: isSelected ? buttonText : pageText,
                         }}
                       >
                         {isSelected && (
@@ -2411,7 +2430,7 @@ export default function PublicMenuPage() {
                     style={{
                       borderColor: showSearchBar ? design.accent_color : design.border_color,
                       background: showSearchBar ? accentSoftBg : design.surface_color,
-                      color: showSearchBar ? design.accent_color : design.text_color,
+                      color: showSearchBar ? pageAccent : solidSurfaceText,
                     }}
                   >
                     {showSearchBar ? <X className="h-4 w-4" /> : <Search className="h-4 w-4" />}
@@ -2430,7 +2449,7 @@ export default function PublicMenuPage() {
                   >
                     <div className="pb-3">
                       <div className="relative">
-                        <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 opacity-50" />
+                        <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 opacity-50" style={{ color: solidSurfaceText }} />
                         <input
                           type="search"
                           value={searchQuery}
@@ -2440,7 +2459,7 @@ export default function PublicMenuPage() {
                           style={{
                             background: design.surface_color,
                             borderColor: design.border_color,
-                            color: design.text_color,
+                            color: solidSurfaceText,
                           }}
                         />
                       </div>
@@ -2466,14 +2485,14 @@ export default function PublicMenuPage() {
               viewport={{ once: true, amount: 0.3 }}
               transition={{ duration: 0.35 }}
               className="flex flex-col gap-2.5 border p-4 sm:flex-row sm:items-center sm:justify-between"
-              style={cardPresentationStyle(false)}
+              style={{ ...cardPresentationStyle(false), color: surfaceText }}
             >
               <div className="flex items-center gap-2.5">
                 <span
                   className="flex h-8 w-8 items-center justify-center rounded-xl shrink-0"
                   style={{
                     background: accentSoftBg,
-                    color: design.accent_color,
+                    color: surfaceAccent,
                   }}
                 >
                   <Store className="h-4 w-4" />
@@ -2481,7 +2500,7 @@ export default function PublicMenuPage() {
                 <label
                   htmlFor="public-menu-branch"
                   className="text-xs font-bold"
-                  style={{ color: design.text_color }}
+                  style={{ color: surfaceText }}
                 >
                   Ordering from branch
                 </label>
@@ -2498,7 +2517,7 @@ export default function PublicMenuPage() {
                 className="min-w-0 rounded-xl border px-3 py-2 text-sm font-semibold sm:min-w-64 outline-none"
                 style={{
                   background: design.bg_color,
-                  color: design.text_color,
+                  color: pageText,
                   borderColor: design.border_color,
                 }}
               >
@@ -2558,7 +2577,7 @@ export default function PublicMenuPage() {
               <div>
                 <p
                   className="text-[11px] font-black uppercase tracking-[0.2em]"
-                  style={{ color: design.accent_color }}
+                  style={{ color: pageAccent }}
                 >
                   Limited Offers
                 </p>
@@ -2566,7 +2585,7 @@ export default function PublicMenuPage() {
                   className={`mt-0.5 text-2xl sm:text-3xl tracking-tight ${headingWeightClass}`}
                   style={{
                     fontFamily: headingFont,
-                    color: design.text_color,
+                    color: pageText,
                   }}
                 >
                   {design.specials_title || 'Chef Specials & Active Offers'}
@@ -2592,7 +2611,7 @@ export default function PublicMenuPage() {
                     transition={{ duration: 0.42, delay: idx * 0.08 }}
                     whileHover={isSubtle ? undefined : { y: -6, scale: 1.015 }}
                     className="group min-w-[270px] sm:min-w-0 snap-start flex flex-col overflow-hidden border transition-shadow hover:shadow-2xl"
-                    style={cardPresentationStyle(true)}
+                    style={{ ...cardPresentationStyle(true), color: surfaceText }}
                   >
                     {design.show_item_images && (
                       <div
@@ -2619,7 +2638,7 @@ export default function PublicMenuPage() {
                           <div className="flex h-full w-full items-center justify-center">
                             <UtensilsCrossed
                               className="h-8 w-8 opacity-30"
-                              style={{ color: design.accent_color }}
+                              style={{ color: pageAccent }}
                             />
                           </div>
                         )}
@@ -2637,25 +2656,25 @@ export default function PublicMenuPage() {
                       </div>
                     )}
 
-                    <div className="flex-1 flex flex-col p-4">
-                      <div className="flex items-start justify-between gap-2">
+                    <div className="flex-1 flex flex-col p-4 min-w-0">
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                         <h3
-                          className={`text-base font-black leading-snug ${headingWeightClass}`}
-                          style={{ fontFamily: headingFont }}
+                          className={`min-w-0 text-base font-black leading-snug break-words ${headingWeightClass}`}
+                          style={{ fontFamily: headingFont, color: surfaceText }}
                         >
                           {item.name}
                         </h3>
-                        <div className="shrink-0 text-right tabular-nums">
+                        <div className="min-w-0 max-w-full text-right tabular-nums ml-auto">
                           <span
-                            className="block text-[11px] line-through opacity-50"
-                            style={{ color: design.muted_text_color }}
+                            className="block text-[11px] line-through opacity-55 break-words [overflow-wrap:anywhere]"
+                            style={{ color: surfaceMuted }}
                           >
                             {restaurant.currency}
                             {formatPrice(originalPrice)}
                           </span>
                           <span
-                            className="text-base font-black"
-                            style={{ color: design.accent_color }}
+                            className="block text-sm sm:text-base font-black break-words [overflow-wrap:anywhere]"
+                            style={{ color: surfaceAccent }}
                           >
                             {restaurant.currency}
                             {formatPrice(finalPrice)}
@@ -2666,19 +2685,19 @@ export default function PublicMenuPage() {
                       {item.description && (
                         <p
                           className="mt-1.5 text-xs leading-relaxed line-clamp-2"
-                          style={{ color: design.muted_text_color }}
+                          style={{ color: surfaceMuted }}
                         >
                           {item.description}
                         </p>
                       )}
 
-                      <div className="mt-auto pt-4 flex items-center justify-between gap-2">
+                      <div className="mt-auto pt-4 flex flex-wrap items-center justify-between gap-2">
                         {!design.show_item_images && (
                           <span
                             className="rounded-lg px-2 py-1 text-[10px] font-black uppercase"
                             style={{
                               background: accentSoftBg,
-                              color: design.accent_color,
+                              color: surfaceAccent,
                             }}
                           >
                             {discountLabel}
@@ -2756,7 +2775,7 @@ export default function PublicMenuPage() {
                           className={`text-2xl sm:text-3xl tracking-tight ${headingWeightClass}`}
                           style={{
                             fontFamily: headingFont,
-                            color: design.text_color,
+                            color: pageText,
                           }}
                         >
                           {category.name}
@@ -2764,7 +2783,7 @@ export default function PublicMenuPage() {
                       </div>
                       <span
                         className="text-xs font-bold tabular-nums shrink-0"
-                        style={{ color: design.muted_text_color }}
+                        style={{ color: pageMuted }}
                       >
                         {items.length} {items.length === 1 ? 'dish' : 'dishes'}
                       </span>
@@ -2803,7 +2822,7 @@ export default function PublicMenuPage() {
                             }}
                             whileHover={isSubtle ? undefined : { y: -4, scale: 1.01 }}
                             className="group relative overflow-hidden border p-4 sm:p-5 transition-all"
-                            style={cardPresentationStyle(totalQty > 0)}
+                            style={{ ...cardPresentationStyle(totalQty > 0), color: surfaceText }}
                           >
                             {isLively && (
                               <span
@@ -2812,7 +2831,7 @@ export default function PublicMenuPage() {
                               />
                             )}
 
-                            <div className="relative flex gap-4">
+                            <div className="relative flex gap-3.5 sm:gap-4 min-w-0">
                               {design.show_item_images && (
                                 <div
                                   className="relative h-24 w-24 sm:h-28 sm:w-28 shrink-0 overflow-hidden border"
@@ -2839,7 +2858,7 @@ export default function PublicMenuPage() {
                                     <div className="flex h-full w-full items-center justify-center">
                                       <UtensilsCrossed
                                         className="h-6 w-6 opacity-25"
-                                        style={{ color: design.accent_color }}
+                                        style={{ color: pageAccent }}
                                       />
                                     </div>
                                   )}
@@ -2859,24 +2878,24 @@ export default function PublicMenuPage() {
                               )}
 
                               <div className="min-w-0 flex-1 flex flex-col">
-                                <div className="flex items-start justify-between gap-2.5">
+                                <div className="flex flex-wrap items-baseline justify-between gap-x-2.5 gap-y-1">
                                   <div className="min-w-0">
                                     {!design.show_item_images && discounted && (
                                       <span
                                         className="mb-1 inline-block rounded-md px-2 py-0.5 text-[9px] font-black uppercase tracking-wider"
                                         style={{
                                           background: accentSoftBg,
-                                          color: design.accent_color,
+                                          color: surfaceAccent,
                                         }}
                                       >
                                         {discountLabel}
                                       </span>
                                     )}
                                     <h3
-                                      className={`text-base sm:text-lg leading-snug ${headingWeightClass}`}
+                                      className={`text-base sm:text-lg leading-snug break-words ${headingWeightClass}`}
                                       style={{
                                         fontFamily: headingFont,
-                                        color: design.text_color,
+                                        color: surfaceText,
                                       }}
                                     >
                                       {item.name}
@@ -2888,20 +2907,20 @@ export default function PublicMenuPage() {
                                     initial={{ opacity: 0.6, y: -3 }}
                                     animate={{ opacity: 1, y: 0 }}
                                     transition={{ duration: 0.18 }}
-                                    className="shrink-0 text-right tabular-nums"
+                                    className="min-w-0 max-w-full ml-auto text-right tabular-nums"
                                   >
                                     {discounted && (
                                       <span
-                                        className="block text-[11px] line-through opacity-55"
-                                        style={{ color: design.muted_text_color }}
+                                        className="block text-[11px] line-through opacity-60 break-words [overflow-wrap:anywhere]"
+                                        style={{ color: surfaceMuted }}
                                       >
                                         {restaurant.currency}
                                         {formatPrice(originalPrice)}
                                       </span>
                                     )}
                                     <span
-                                      className="text-base sm:text-lg font-black"
-                                      style={{ color: design.accent_color }}
+                                      className="block text-sm sm:text-base font-black leading-tight break-words [overflow-wrap:anywhere]"
+                                      style={{ color: surfaceAccent }}
                                     >
                                       {restaurant.currency}
                                       {formatPrice(finalPrice)}
@@ -2912,7 +2931,7 @@ export default function PublicMenuPage() {
                                 {item.description && (
                                   <p
                                     className="mt-1.5 text-xs sm:text-[13px] leading-relaxed line-clamp-2"
-                                    style={{ color: design.muted_text_color }}
+                                    style={{ color: surfaceMuted }}
                                   >
                                     {item.description}
                                   </p>
@@ -2938,7 +2957,7 @@ export default function PublicMenuPage() {
                                               [item.id]: size.id,
                                             }))
                                           }
-                                          className="relative inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap tabular-nums transition-colors"
+                                          className="relative max-w-full inline-flex flex-wrap items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold tabular-nums transition-colors text-left"
                                           style={{
                                             borderColor: isSelectedSize
                                               ? design.accent_color
@@ -2947,8 +2966,8 @@ export default function PublicMenuPage() {
                                               ? 'transparent'
                                               : design.bg_color,
                                             color: isSelectedSize
-                                              ? design.accent_color
-                                              : design.text_color,
+                                              ? surfaceAccent
+                                              : pageText,
                                           }}
                                         >
                                           {isSelectedSize && (
@@ -2964,7 +2983,7 @@ export default function PublicMenuPage() {
                                             />
                                           )}
                                           <span className="relative z-10">{size.name}</span>
-                                          <span className="relative z-10 opacity-80">
+                                          <span className="relative z-10 opacity-80 break-words [overflow-wrap:anywhere]">
                                             · {restaurant.currency}
                                             {formatPrice(sizePrice)}
                                           </span>
@@ -3027,7 +3046,7 @@ export default function PublicMenuPage() {
                                               decreaseQuantity(item.id, [], activeSize)
                                             }
                                             className="flex h-8 w-8 items-center justify-center rounded-lg transition hover:opacity-80"
-                                            style={{ color: design.accent_color }}
+                                            style={{ color: surfaceAccent }}
                                           >
                                             <Minus className="h-3.5 w-3.5" />
                                           </button>
@@ -3036,7 +3055,7 @@ export default function PublicMenuPage() {
                                             initial={{ scale: 0.8 }}
                                             animate={{ scale: 1 }}
                                             className="min-w-[26px] text-center text-xs font-black tabular-nums"
-                                            style={{ color: design.text_color }}
+                                            style={{ color: surfaceText }}
                                           >
                                             {activeSizeQty}
                                           </motion.span>
@@ -3045,7 +3064,7 @@ export default function PublicMenuPage() {
                                             aria-label={`Add one more ${item.name}`}
                                             onClick={() => addToCart(item, [], activeSize)}
                                             className="flex h-8 w-8 items-center justify-center rounded-lg transition hover:opacity-80"
-                                            style={{ color: design.accent_color }}
+                                            style={{ color: surfaceAccent }}
                                           >
                                             <Plus className="h-3.5 w-3.5" />
                                           </button>
@@ -3059,7 +3078,7 @@ export default function PublicMenuPage() {
                                             style={{
                                               borderRadius: innerRadius,
                                               borderColor: design.border_color,
-                                              color: design.text_color,
+                                              color: surfaceText,
                                             }}
                                           >
                                             <SlidersHorizontal className="h-3 w-3 shrink-0" />
@@ -3073,7 +3092,7 @@ export default function PublicMenuPage() {
                                   {totalQty > activeSizeQty && (
                                     <span
                                       className="text-[11px] font-bold tabular-nums"
-                                      style={{ color: design.accent_color }}
+                                      style={{ color: surfaceAccent }}
                                     >
                                       {totalQty} in order
                                     </span>
@@ -3092,14 +3111,14 @@ export default function PublicMenuPage() {
               {menuItems.length > 0 && matchingFilteredCount === 0 && (
                 <div
                   className="border py-14 px-6 text-center"
-                  style={cardPresentationStyle(false)}
+                  style={{ ...cardPresentationStyle(false), color: surfaceText }}
                 >
                   <Search
                     className="mx-auto h-7 w-7 opacity-40"
-                    style={{ color: design.accent_color }}
+                    style={{ color: surfaceAccent }}
                   />
                   <p className="mt-3 text-base font-black">No matching dishes found</p>
-                  <p className="mt-1 text-xs" style={{ color: design.muted_text_color }}>
+                  <p className="mt-1 text-xs" style={{ color: surfaceMuted }}>
                     Try another dish name, ingredient, or reset your filter.
                   </p>
                   <button
@@ -3122,14 +3141,14 @@ export default function PublicMenuPage() {
               {menuItems.length === 0 && (
                 <div
                   className="border py-16 text-center"
-                  style={cardPresentationStyle(false)}
+                  style={{ ...cardPresentationStyle(false), color: surfaceText }}
                 >
                   <UtensilsCrossed
                     className="mx-auto h-8 w-8 opacity-40"
-                    style={{ color: design.accent_color }}
+                    style={{ color: surfaceAccent }}
                   />
                   <p className="mt-3 text-base font-black">Menu is being updated</p>
-                  <p className="mt-1 text-xs" style={{ color: design.muted_text_color }}>
+                  <p className="mt-1 text-xs" style={{ color: surfaceMuted }}>
                     Check back shortly for dishes.
                   </p>
                 </div>
@@ -3147,7 +3166,7 @@ export default function PublicMenuPage() {
             style={{
               background: design.hero_bg_color,
               borderColor: `${design.accent_color}28`,
-              color: getContrastText(design.hero_bg_color),
+              color: footerContrast,
             }}
           >
             <div className="max-w-7xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-5 text-center sm:text-left">
@@ -3251,7 +3270,7 @@ export default function PublicMenuPage() {
         className="relative min-h-screen overflow-x-clip"
         style={{
           background: design.bg_color,
-          color: design.text_color,
+          color: pageText,
           fontFamily: 'var(--font-public-sans), system-ui, sans-serif',
         }}
       >
@@ -3303,11 +3322,11 @@ export default function PublicMenuPage() {
                   background: design.surface_color,
                   borderColor:
                     orderNotice.type === 'success' ? design.accent_color : '#EF4444',
-                  color: design.text_color,
+                  color: solidSurfaceText,
                 }}
               >
                 {orderNotice.type === 'success' ? (
-                  <CheckCircle2 className="h-5 w-5 shrink-0" style={{ color: design.accent_color }} />
+                  <CheckCircle2 className="h-5 w-5 shrink-0" style={{ color: solidSurfaceAccent }} />
                 ) : (
                   <AlertCircle className="h-5 w-5 shrink-0 text-red-500" />
                 )}
@@ -3347,14 +3366,14 @@ export default function PublicMenuPage() {
                   style={{
                     background: design.surface_color,
                     borderColor: design.border_color,
-                    color: design.text_color,
+                    color: solidSurfaceText,
                   }}
                 >
                   <div className="mb-3 flex items-start justify-between gap-4">
                     <div>
                       <p
                         className="text-[10px] font-black uppercase tracking-[0.18em]"
-                        style={{ color: design.accent_color }}
+                        style={{ color: solidSurfaceAccent }}
                       >
                         Guest Feedback
                       </p>
@@ -3383,7 +3402,7 @@ export default function PublicMenuPage() {
                       style={{
                         background: design.bg_color,
                         borderColor: design.border_color,
-                        color: design.text_color,
+                        color: pageText,
                       }}
                     />
                     <button
@@ -3411,10 +3430,10 @@ export default function PublicMenuPage() {
               style={{
                 background: `${design.surface_color}EE`,
                 borderColor: design.border_color,
-                color: design.text_color,
+                color: solidSurfaceText,
               }}
             >
-              <MessageCircle className="h-4 w-4 shrink-0" style={{ color: design.accent_color }} />
+              <MessageCircle className="h-4 w-4 shrink-0" style={{ color: solidSurfaceAccent }} />
               <span>Feedback</span>
             </motion.button>
           </div>
@@ -3445,7 +3464,7 @@ export default function PublicMenuPage() {
                 style={{
                   background: design.surface_color,
                   borderColor: design.border_color,
-                  color: design.text_color,
+                  color: solidSurfaceText,
                 }}
               >
                 <div
@@ -3466,10 +3485,10 @@ export default function PublicMenuPage() {
                       )}
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 mb-1">
-                        <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: design.accent_color }} />
+                        <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: solidSurfaceAccent }} />
                         <span
                           className="text-[10px] font-black uppercase tracking-[0.2em]"
-                          style={{ color: design.accent_color }}
+                          style={{ color: solidSurfaceAccent }}
                         >
                           Customize Dish
                         </span>
@@ -3493,6 +3512,7 @@ export default function PublicMenuPage() {
                     style={{
                       borderColor: design.border_color,
                       background: design.bg_color,
+                      color: pageText,
                     }}
                     aria-label="Close customization modal"
                   >
@@ -3503,7 +3523,7 @@ export default function PublicMenuPage() {
                 <div className="max-h-[58svh] overflow-y-auto p-5 sm:p-6 space-y-6">
                   {modalSizesList.length > 0 && (
                     <div>
-                      <p className="text-xs font-black uppercase tracking-[0.16em] mb-3 opacity-70">
+                      <p className="text-xs font-black uppercase tracking-[0.16em] mb-3" style={{ color: solidSurfaceMuted }}>
                         Choose Size
                       </p>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -3520,7 +3540,7 @@ export default function PublicMenuPage() {
                               key={size.id}
                               type="button"
                               onClick={() => setModalSizeId(size.id)}
-                              className="flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition"
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-left transition min-w-0"
                               style={{
                                 borderColor: isSelected
                                   ? design.accent_color
@@ -3528,6 +3548,7 @@ export default function PublicMenuPage() {
                                 background: isSelected
                                   ? accentSoftBg
                                   : design.bg_color,
+                                color: isSelected ? solidSurfaceText : pageText,
                               }}
                             >
                               <div className="flex items-center gap-2 min-w-0">
@@ -3546,8 +3567,8 @@ export default function PublicMenuPage() {
                                 <span className="text-sm font-black truncate">{size.name}</span>
                               </div>
                               <span
-                                className="text-sm font-black tabular-nums shrink-0"
-                                style={{ color: design.accent_color }}
+                                className="text-sm font-black tabular-nums break-words [overflow-wrap:anywhere] ml-auto"
+                                style={{ color: isSelected ? solidSurfaceAccent : pageAccent }}
                               >
                                 {restaurant.currency}
                                 {formatPrice(sizePrice)}
@@ -3561,7 +3582,7 @@ export default function PublicMenuPage() {
 
                   {modalExtraAddons.length > 0 && (
                     <div>
-                      <p className="text-xs font-black uppercase tracking-[0.16em] mb-3 opacity-70">
+                      <p className="text-xs font-black uppercase tracking-[0.16em] mb-3" style={{ color: solidSurfaceMuted }}>
                         Extras
                       </p>
                       <div className="space-y-2.5">
@@ -3570,17 +3591,18 @@ export default function PublicMenuPage() {
                           return (
                             <div
                               key={extra.id}
-                              className="flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 transition"
+                              className="flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 transition min-w-0"
                               style={{
                                 borderColor:
                                   qty > 0 ? design.accent_color : design.border_color,
                                 background:
                                   qty > 0 ? accentSoftBg : design.bg_color,
+                                color: qty > 0 ? solidSurfaceText : pageText,
                               }}
                             >
                               <div className="min-w-0">
                                 <p className="text-sm font-bold truncate">{extra.name}</p>
-                                <p className="text-xs font-semibold opacity-70 tabular-nums">
+                                <p className="text-xs font-semibold opacity-75 tabular-nums break-words [overflow-wrap:anywhere]">
                                   +{restaurant.currency}
                                   {formatPrice(Number(extra.price || 0))}
                                 </p>
@@ -3591,6 +3613,7 @@ export default function PublicMenuPage() {
                                 style={{
                                   borderColor: design.border_color,
                                   background: design.surface_color,
+                                  color: solidSurfaceText,
                                 }}
                               >
                                 <button
@@ -3598,7 +3621,7 @@ export default function PublicMenuPage() {
                                   disabled={qty === 0}
                                   onClick={() => decreaseSelectedExtra(extra.id)}
                                   className="h-8 w-8 rounded-lg flex items-center justify-center disabled:opacity-30"
-                                  style={{ color: design.accent_color }}
+                                  style={{ color: solidSurfaceAccent }}
                                 >
                                   <Minus className="h-3.5 w-3.5" />
                                 </button>
@@ -3609,7 +3632,7 @@ export default function PublicMenuPage() {
                                   type="button"
                                   onClick={() => increaseSelectedExtra(extra.id)}
                                   className="h-8 w-8 rounded-lg flex items-center justify-center"
-                                  style={{ color: design.accent_color }}
+                                  style={{ color: solidSurfaceAccent }}
                                 >
                                   <Plus className="h-3.5 w-3.5" />
                                 </button>
@@ -3623,7 +3646,7 @@ export default function PublicMenuPage() {
 
                   {modalSauceAddons.length > 0 && (
                     <div>
-                      <p className="text-xs font-black uppercase tracking-[0.16em] mb-3 opacity-70">
+                      <p className="text-xs font-black uppercase tracking-[0.16em] mb-3" style={{ color: solidSurfaceMuted }}>
                         Sauces
                       </p>
                       <div className="space-y-2.5">
@@ -3632,17 +3655,18 @@ export default function PublicMenuPage() {
                           return (
                             <div
                               key={sauce.id}
-                              className="flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 transition"
+                              className="flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 transition min-w-0"
                               style={{
                                 borderColor:
                                   qty > 0 ? design.accent_color : design.border_color,
                                 background:
                                   qty > 0 ? accentSoftBg : design.bg_color,
+                                color: qty > 0 ? solidSurfaceText : pageText,
                               }}
                             >
                               <div className="min-w-0">
                                 <p className="text-sm font-bold truncate">{sauce.name}</p>
-                                <p className="text-xs font-semibold opacity-70 tabular-nums">
+                                <p className="text-xs font-semibold opacity-75 tabular-nums break-words [overflow-wrap:anywhere]">
                                   {Number(sauce.price || 0) > 0
                                     ? `+${restaurant.currency}${formatPrice(Number(sauce.price))}`
                                     : 'Included'}
@@ -3654,6 +3678,7 @@ export default function PublicMenuPage() {
                                 style={{
                                   borderColor: design.border_color,
                                   background: design.surface_color,
+                                  color: solidSurfaceText,
                                 }}
                               >
                                 <button
@@ -3661,7 +3686,7 @@ export default function PublicMenuPage() {
                                   disabled={qty === 0}
                                   onClick={() => decreaseSelectedExtra(sauce.id)}
                                   className="h-8 w-8 rounded-lg flex items-center justify-center disabled:opacity-30"
-                                  style={{ color: design.accent_color }}
+                                  style={{ color: solidSurfaceAccent }}
                                 >
                                   <Minus className="h-3.5 w-3.5" />
                                 </button>
@@ -3672,7 +3697,7 @@ export default function PublicMenuPage() {
                                   type="button"
                                   onClick={() => increaseSelectedExtra(sauce.id)}
                                   className="h-8 w-8 rounded-lg flex items-center justify-center"
-                                  style={{ color: design.accent_color }}
+                                  style={{ color: solidSurfaceAccent }}
                                 >
                                   <Plus className="h-3.5 w-3.5" />
                                 </button>
@@ -3690,6 +3715,7 @@ export default function PublicMenuPage() {
                   style={{
                     borderColor: design.border_color,
                     background: design.bg_color,
+                    color: pageText,
                   }}
                 >
                   {(() => {
@@ -3703,13 +3729,13 @@ export default function PublicMenuPage() {
                     const unitTotal = baseItemPrice + extrasSum;
 
                     return (
-                      <div className="flex items-center justify-between mb-4">
-                        <span className="text-xs font-bold uppercase tracking-[0.16em] opacity-70">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+                        <span className="text-xs font-bold uppercase tracking-[0.16em]" style={{ color: pageMuted }}>
                           Item Total
                         </span>
                         <span
-                          className="text-xl font-black tabular-nums"
-                          style={{ color: design.accent_color }}
+                          className="text-lg sm:text-xl font-black tabular-nums break-words [overflow-wrap:anywhere] ml-auto"
+                          style={{ color: pageAccent }}
                         >
                           {restaurant.currency}
                           {formatPrice(unitTotal)}
@@ -3729,6 +3755,7 @@ export default function PublicMenuPage() {
                       style={{
                         borderColor: design.border_color,
                         background: design.surface_color,
+                        color: solidSurfaceText,
                       }}
                     >
                       Cancel
@@ -3789,8 +3816,8 @@ export default function PublicMenuPage() {
                   <span className="text-sm font-black whitespace-nowrap">View Your Order</span>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="text-base font-black tabular-nums whitespace-nowrap">
+                <div className="flex items-center gap-1.5 min-w-0 max-w-[55%] justify-end">
+                  <span className="text-xs sm:text-base font-black tabular-nums break-words [overflow-wrap:anywhere] text-right">
                     {restaurant.currency}
                     {formatPrice(grandTotal)}
                   </span>
@@ -3823,7 +3850,7 @@ export default function PublicMenuPage() {
                 style={{
                   background: design.surface_color,
                   borderColor: design.border_color,
-                  color: design.text_color,
+                  color: solidSurfaceText,
                 }}
               >
                 <div
@@ -3835,14 +3862,14 @@ export default function PublicMenuPage() {
                       className="flex h-9 w-9 items-center justify-center rounded-xl"
                       style={{
                         background: accentSoftBg,
-                        color: design.accent_color,
+                        color: solidSurfaceAccent,
                       }}
                     >
                       <ShoppingBag className="h-4 w-4" />
                     </span>
                     <div>
                       <h2 className="text-base font-black leading-tight">Your Order</h2>
-                      <p className="text-xs opacity-65 tabular-nums">
+                      <p className="text-xs tabular-nums" style={{ color: solidSurfaceMuted }}>
                         {totalItems} {totalItems === 1 ? 'item' : 'items'}
                       </p>
                     </div>
@@ -3856,6 +3883,7 @@ export default function PublicMenuPage() {
                     style={{
                       borderColor: design.border_color,
                       background: design.bg_color,
+                      color: pageText,
                     }}
                   >
                     <X className="h-4 w-4" />
@@ -3869,22 +3897,23 @@ export default function PublicMenuPage() {
                       return (
                         <div
                           key={`${item.id}-${sig}`}
-                          className="rounded-2xl border p-3.5"
+                          className="rounded-2xl border p-3.5 min-w-0"
                           style={{
                             borderColor: design.border_color,
                             background: design.bg_color,
+                            color: pageText,
                           }}
                         >
-                          <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-start justify-between gap-3 min-w-0">
                             <div className="min-w-0 flex-1">
-                              <p className="text-sm font-black leading-snug">
+                              <p className="text-sm font-black leading-snug break-words">
                                 {item.name}
                                 {item.selectedSize && (
                                   <span
                                     className="ml-1.5 inline-block rounded-md px-1.5 py-0.5 text-[11px] font-bold"
                                     style={{
                                       background: accentSoftBg,
-                                      color: design.accent_color,
+                                      color: pageAccent,
                                     }}
                                   >
                                     {item.selectedSize.name}
@@ -3899,7 +3928,7 @@ export default function PublicMenuPage() {
                                       key={extra.id}
                                       className="flex items-center justify-between gap-2 text-xs"
                                     >
-                                      <span className="opacity-75 truncate">+ {extra.name}</span>
+                                      <span className="truncate" style={{ color: pageMuted }}>+ {extra.name}</span>
                                       <div className="flex items-center gap-1 shrink-0">
                                         <button
                                           type="button"
@@ -3915,7 +3944,7 @@ export default function PublicMenuPage() {
                                           className="h-6 w-6 rounded-lg border flex items-center justify-center"
                                           style={{
                                             borderColor: design.border_color,
-                                            color: design.accent_color,
+                                            color: pageAccent,
                                           }}
                                         >
                                           <Minus className="h-3 w-3" />
@@ -3937,7 +3966,7 @@ export default function PublicMenuPage() {
                                           className="h-6 w-6 rounded-lg border flex items-center justify-center"
                                           style={{
                                             borderColor: design.border_color,
-                                            color: design.accent_color,
+                                            color: pageAccent,
                                           }}
                                         >
                                           <Plus className="h-3 w-3" />
@@ -3964,10 +3993,10 @@ export default function PublicMenuPage() {
                               )}
                             </div>
 
-                            <div className="shrink-0 text-right">
+                            <div className="min-w-0 max-w-[46%] text-right">
                               <p
-                                className="text-sm font-black tabular-nums"
-                                style={{ color: design.accent_color }}
+                                className="text-xs sm:text-sm font-black tabular-nums break-words [overflow-wrap:anywhere]"
+                                style={{ color: pageAccent }}
                               >
                                 {restaurant.currency}
                                 {formatPrice(getCartLinePrice(item) * item.quantity)}
@@ -3978,6 +4007,7 @@ export default function PublicMenuPage() {
                                 style={{
                                   borderColor: design.border_color,
                                   background: design.surface_color,
+                                  color: solidSurfaceText,
                                 }}
                               >
                                 <button
@@ -3990,7 +4020,7 @@ export default function PublicMenuPage() {
                                     )
                                   }
                                   className="h-7 w-7 rounded-lg flex items-center justify-center"
-                                  style={{ color: design.accent_color }}
+                                  style={{ color: solidSurfaceAccent }}
                                 >
                                   <Minus className="h-3 w-3" />
                                 </button>
@@ -4003,7 +4033,7 @@ export default function PublicMenuPage() {
                                     addToCart(item, item.selectedExtras, item.selectedSize)
                                   }
                                   className="h-7 w-7 rounded-lg flex items-center justify-center"
-                                  style={{ color: design.accent_color }}
+                                  style={{ color: solidSurfaceAccent }}
                                 >
                                   <Plus className="h-3 w-3" />
                                 </button>
@@ -4016,7 +4046,7 @@ export default function PublicMenuPage() {
                   </div>
 
                   <div>
-                    <p className="text-xs font-black uppercase tracking-[0.16em] mb-2.5 opacity-70">
+                    <p className="text-xs font-black uppercase tracking-[0.16em] mb-2.5" style={{ color: solidSurfaceMuted }}>
                       Order Type
                     </p>
                     <div
@@ -4038,8 +4068,8 @@ export default function PublicMenuPage() {
                               orderType === 'Restaurant' ? accentSoftBg : design.bg_color,
                             color:
                               orderType === 'Restaurant'
-                                ? design.accent_color
-                                : design.text_color,
+                                ? solidSurfaceAccent
+                                : pageText,
                           }}
                         >
                           <UtensilsCrossed className="h-3.5 w-3.5 shrink-0" />
@@ -4061,8 +4091,8 @@ export default function PublicMenuPage() {
                               orderType === 'Delivery' ? accentSoftBg : design.bg_color,
                             color:
                               orderType === 'Delivery'
-                                ? design.accent_color
-                                : design.text_color,
+                                ? solidSurfaceAccent
+                                : pageText,
                           }}
                         >
                           <Truck className="h-3.5 w-3.5 shrink-0" />
@@ -4078,11 +4108,13 @@ export default function PublicMenuPage() {
                       style={{
                         borderColor: design.border_color,
                         background: design.bg_color,
+                        color: pageText,
                       }}
                     >
                       <label
                         htmlFor="delivery-branch"
-                        className="mb-1.5 block text-xs font-bold opacity-75"
+                        className="mb-1.5 block text-xs font-bold"
+                        style={{ color: pageMuted }}
                       >
                         Delivery branch
                       </label>
@@ -4097,7 +4129,7 @@ export default function PublicMenuPage() {
                         className="h-10 w-full rounded-xl border px-3 text-sm font-semibold outline-none"
                         style={{
                           background: design.surface_color,
-                          color: design.text_color,
+                          color: solidSurfaceText,
                           borderColor: design.border_color,
                         }}
                       >
@@ -4109,7 +4141,7 @@ export default function PublicMenuPage() {
                           </option>
                         ))}
                       </select>
-                      <p className="mt-1.5 text-[11px] opacity-65">
+                      <p className="mt-1.5 text-[11px]" style={{ color: pageMuted }}>
                         {findingNearestBranch
                           ? 'Finding nearest branch…'
                           : branchRoutingMessage || 'Select your preferred delivery branch.'}
@@ -4119,7 +4151,7 @@ export default function PublicMenuPage() {
 
                   {orderType === 'Restaurant' ? (
                     <div>
-                      <label className="block mb-1.5 text-xs font-bold opacity-75">
+                      <label className="block mb-1.5 text-xs font-bold" style={{ color: solidSurfaceMuted }}>
                         Table Number
                       </label>
                       <input
@@ -4130,7 +4162,7 @@ export default function PublicMenuPage() {
                         className="w-full h-11 px-3.5 rounded-xl border outline-none text-sm"
                         style={{
                           background: design.bg_color,
-                          color: design.text_color,
+                          color: pageText,
                           borderColor: design.border_color,
                         }}
                       />
@@ -4138,7 +4170,7 @@ export default function PublicMenuPage() {
                   ) : (
                     <div className="space-y-3">
                       <div>
-                        <label className="block mb-1.5 text-xs font-bold opacity-75">
+                        <label className="block mb-1.5 text-xs font-bold" style={{ color: solidSurfaceMuted }}>
                           Full Name
                         </label>
                         <input
@@ -4149,14 +4181,14 @@ export default function PublicMenuPage() {
                           className="w-full h-11 px-3.5 rounded-xl border outline-none text-sm"
                           style={{
                             background: design.bg_color,
-                            color: design.text_color,
+                            color: pageText,
                             borderColor: design.border_color,
                           }}
                         />
                       </div>
 
                       <div>
-                        <label className="block mb-1.5 text-xs font-bold opacity-75">
+                        <label className="block mb-1.5 text-xs font-bold" style={{ color: solidSurfaceMuted }}>
                           Phone Number
                         </label>
                         <input
@@ -4168,14 +4200,14 @@ export default function PublicMenuPage() {
                           className="w-full h-11 px-3.5 rounded-xl border outline-none text-sm"
                           style={{
                             background: design.bg_color,
-                            color: design.text_color,
+                            color: pageText,
                             borderColor: design.border_color,
                           }}
                         />
                       </div>
 
                       <div>
-                        <label className="block mb-1.5 text-xs font-bold opacity-75">
+                        <label className="block mb-1.5 text-xs font-bold" style={{ color: solidSurfaceMuted }}>
                           Delivery Address
                         </label>
                         <textarea
@@ -4186,7 +4218,7 @@ export default function PublicMenuPage() {
                           className="w-full px-3.5 py-2.5 rounded-xl border outline-none text-sm resize-none"
                           style={{
                             background: design.bg_color,
-                            color: design.text_color,
+                            color: pageText,
                             borderColor: design.border_color,
                           }}
                         />
@@ -4201,32 +4233,33 @@ export default function PublicMenuPage() {
                   style={{
                     borderColor: design.border_color,
                     background: design.bg_color,
+                    color: pageText,
                   }}
                 >
                   <div className="space-y-1 text-xs">
                     {activeDeliveryFee > 0 && (
                       <>
-                        <div className="flex items-center justify-between opacity-75">
+                        <div className="flex flex-wrap items-center justify-between gap-2" style={{ color: pageMuted }}>
                           <span>Subtotal</span>
-                          <span className="font-bold tabular-nums">
+                          <span className="font-bold tabular-nums break-words [overflow-wrap:anywhere] text-right">
                             {restaurant.currency}
                             {formatPrice(totalPrice)}
                           </span>
                         </div>
-                        <div className="flex items-center justify-between opacity-75">
+                        <div className="flex flex-wrap items-center justify-between gap-2" style={{ color: pageMuted }}>
                           <span>Delivery Fee</span>
-                          <span className="font-bold tabular-nums">
+                          <span className="font-bold tabular-nums break-words [overflow-wrap:anywhere] text-right">
                             {restaurant.currency}
                             {formatPrice(activeDeliveryFee)}
                           </span>
                         </div>
                       </>
                     )}
-                    <div className="flex items-center justify-between pt-1">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2 pt-1">
                       <span className="text-sm font-black">Total</span>
                       <span
-                        className="text-xl font-black tabular-nums"
-                        style={{ color: design.accent_color }}
+                        className="text-lg sm:text-xl font-black tabular-nums break-words [overflow-wrap:anywhere] text-right ml-auto"
+                        style={{ color: pageAccent }}
                       >
                         {restaurant.currency}
                         {formatPrice(grandTotal)}
@@ -4262,7 +4295,7 @@ export default function PublicMenuPage() {
                         style={{
                           background: accentSoftBg,
                           borderColor: `${design.accent_color}65`,
-                          color: design.accent_color,
+                          color: pageAccent,
                         }}
                       >
                         <ShoppingBag className="h-4 w-4 shrink-0" />
@@ -4279,10 +4312,10 @@ export default function PublicMenuPage() {
                           style={{
                             borderColor: design.border_color,
                             background: design.surface_color,
-                            color: design.text_color,
+                            color: solidSurfaceText,
                           }}
                         >
-                          <Phone className="h-4 w-4 shrink-0" style={{ color: design.accent_color }} />
+                          <Phone className="h-4 w-4 shrink-0" style={{ color: solidSurfaceAccent }} />
                           <span>Call</span>
                         </a>
                       )}
@@ -4292,7 +4325,8 @@ export default function PublicMenuPage() {
                   <button
                     type="button"
                     onClick={clearCart}
-                    className="w-full py-1.5 text-center text-xs font-bold opacity-60 hover:opacity-100 transition"
+                    className="w-full py-1.5 text-center text-xs font-bold opacity-65 hover:opacity-100 transition"
+                    style={{ color: pageText }}
                   >
                     Clear Order
                   </button>

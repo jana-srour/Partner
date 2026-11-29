@@ -337,6 +337,96 @@ function validHex(value: unknown, fallback: string): string {
   return fallback;
 }
 
+export function expandHex(hex: string, fallback = '#141720'): string {
+  const clean = (hex || '').replace('#', '').trim();
+  if (/^[0-9A-Fa-f]{3}$/.test(clean)) {
+    return `#${clean[0]}${clean[0]}${clean[1]}${clean[1]}${clean[2]}${clean[2]}`.toUpperCase();
+  }
+  if (/^[0-9A-Fa-f]{6}$/.test(clean)) {
+    return `#${clean}`.toUpperCase();
+  }
+  return fallback;
+}
+
+function parseRgb(hex: string): [number, number, number] {
+  const normalized = expandHex(hex, '#141720').slice(1);
+  return [
+    parseInt(normalized.slice(0, 2), 16),
+    parseInt(normalized.slice(2, 4), 16),
+    parseInt(normalized.slice(4, 6), 16),
+  ];
+}
+
+export function getRelativeLuminance(hex: string): number {
+  const [r, g, b] = parseRgb(hex).map((channel) => {
+    const c = channel / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+export function getContrastRatio(hexA: string, hexB: string): number {
+  const lumA = getRelativeLuminance(hexA);
+  const lumB = getRelativeLuminance(hexB);
+  const lighter = Math.max(lumA, lumB);
+  const darker = Math.min(lumA, lumB);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+export function isLightColor(hex: string): boolean {
+  return getContrastRatio(hex, '#141720') >= getContrastRatio(hex, '#FFFFFF');
+}
+
+export function getContrastTextColor(bgHex: string): '#141720' | '#FFFFFF' {
+  return isLightColor(bgHex) ? '#141720' : '#FFFFFF';
+}
+
+export function getContrastMutedColor(bgHex: string): '#525866' | '#CBD5E1' {
+  return isLightColor(bgHex) ? '#525866' : '#CBD5E1';
+}
+
+export function ensureReadableTextColor(
+  preferredHex: string,
+  bgHex: string,
+  minRatio = 4.2
+): string {
+  const safePreferred = expandHex(preferredHex, '');
+  if (!safePreferred) {
+    return getContrastTextColor(bgHex);
+  }
+  return getContrastRatio(safePreferred, bgHex) >= minRatio
+    ? safePreferred
+    : getContrastTextColor(bgHex);
+}
+
+export function ensureReadableMutedColor(
+  preferredHex: string,
+  bgHex: string,
+  minRatio = 3.0
+): string {
+  const safePreferred = expandHex(preferredHex, '');
+  if (!safePreferred) {
+    return getContrastMutedColor(bgHex);
+  }
+  return getContrastRatio(safePreferred, bgHex) >= minRatio
+    ? safePreferred
+    : getContrastMutedColor(bgHex);
+}
+
+export function ensureReadableAccentColor(
+  accentHex: string,
+  bgHex: string,
+  minRatio = 2.4
+): string {
+  const safeAccent = expandHex(accentHex, '');
+  if (!safeAccent) {
+    return getContrastTextColor(bgHex);
+  }
+  return getContrastRatio(safeAccent, bgHex) >= minRatio
+    ? safeAccent
+    : getContrastTextColor(bgHex);
+}
+
 function normalizeOrderedArray<T extends string>(
   raw: unknown,
   allowed: readonly T[]

@@ -1784,15 +1784,15 @@ export default function TeamPage() {
         <section className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
           {/* Team Members */}
           <div
-            className="border rounded-xl px-4 py-4"
+            className="min-w-0 overflow-hidden border rounded-xl px-4 py-4"
             style={{
               background: 'var(--portal-surface)',
               borderColor: 'var(--portal-border)',
             }}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <p
-                className="text-[10px] uppercase tracking-[0.14em] font-bold"
+                className="min-w-0 text-[10px] uppercase tracking-[0.14em] font-bold"
                 style={{
                   color: 'color-mix(in srgb, var(--portal-text) 55%, transparent)',
                 }}
@@ -1803,22 +1803,23 @@ export default function TeamPage() {
               <Users
                 size={15}
                 strokeWidth={1.8}
+                className="shrink-0"
                 style={{
                   color: 'var(--portal-accent)',
                 }}
               />
             </div>
 
-            <div className="mt-2 flex items-end gap-2">
+            <div className="mt-2 flex flex-wrap items-end gap-2">
               <span
-                className="text-2xl font-semibold tracking-[-0.03em]"
+                className="text-2xl font-semibold tracking-[-0.03em] tabular-nums break-words"
                 style={{ color: 'var(--portal-text)' }}
               >
                 {members.length}
               </span>
 
               <span
-                className="text-xs mb-1"
+                className="text-xs mb-1 min-w-0 break-words"
                 style={{
                   color: 'color-mix(in srgb, var(--portal-text) 50%, transparent)',
                 }}
@@ -1832,15 +1833,15 @@ export default function TeamPage() {
 
           {/* Positions */}
           <div
-            className="border rounded-xl px-4 py-4"
+            className="min-w-0 overflow-hidden border rounded-xl px-4 py-4"
             style={{
               background: 'var(--portal-surface)',
               borderColor: 'var(--portal-border)',
             }}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <p
-                className="text-[10px] uppercase tracking-[0.14em] font-bold"
+                className="min-w-0 text-[10px] uppercase tracking-[0.14em] font-bold"
                 style={{
                   color: 'color-mix(in srgb, var(--portal-text) 55%, transparent)',
                 }}
@@ -1851,15 +1852,16 @@ export default function TeamPage() {
               <BriefcaseBusiness
                 size={15}
                 strokeWidth={1.8}
+                className="shrink-0"
                 style={{
                   color: 'var(--portal-accent)',
                 }}
               />
             </div>
 
-            <div className="mt-2 flex items-end gap-2">
+            <div className="mt-2 flex flex-wrap items-end gap-2">
               <span
-                className="text-2xl font-semibold tracking-[-0.03em]"
+                className="text-2xl font-semibold tracking-[-0.03em] tabular-nums break-words"
                 style={{ color: 'var(--portal-text)' }}
               >
                 {positions.length}
@@ -1878,15 +1880,15 @@ export default function TeamPage() {
 
           {/* Active Accounts */}
           <div
-            className="border rounded-xl px-4 py-4"
+            className="min-w-0 overflow-hidden border rounded-xl px-4 py-4"
             style={{
               background: 'var(--portal-surface)',
               borderColor: 'var(--portal-border)',
             }}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <p
-                className="text-[10px] uppercase tracking-[0.14em] font-bold"
+                className="min-w-0 text-[10px] uppercase tracking-[0.14em] font-bold"
                 style={{
                   color: 'color-mix(in srgb, var(--portal-text) 55%, transparent)',
                 }}
@@ -1895,16 +1897,16 @@ export default function TeamPage() {
               </p>
 
               <span
-                className="w-2 h-2 rounded-full"
+                className="w-2 h-2 shrink-0 rounded-full"
                 style={{
                   background: 'var(--portal-accent)',
                 }}
               />
             </div>
 
-            <div className="mt-2 flex items-end gap-2">
+            <div className="mt-2 flex flex-wrap items-end gap-2">
               <span
-                className="text-2xl font-semibold tracking-[-0.03em]"
+                className="text-2xl font-semibold tracking-[-0.03em] tabular-nums break-words"
                 style={{ color: 'var(--portal-text)' }}
               >
                 {members.length}

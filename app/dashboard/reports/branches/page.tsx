@@ -11,8 +11,8 @@ import {
   sumOrderAmounts,
 } from '@/lib/order-financials';
 import {
-  getReportPeriodRange,
-  getReportsData,
+  formatReportMoney,
+  getReportsDataForPeriod,
   type ReportsData,
 } from '@/lib/reports/data';
 import {
@@ -96,9 +96,7 @@ export default function BranchReportsPage() {
 
     const loadReport = async () => {
       try {
-        const report = await getReportsData(
-          getReportPeriodRange(period),
-        );
+        const { data: report } = await getReportsDataForPeriod(period);
         if (active) setData(report);
       } catch (loadError) {
         if (active) {
@@ -215,15 +213,7 @@ export default function BranchReportsPage() {
   ];
 
   function formatMoney(value: number) {
-    try {
-      return new Intl.NumberFormat(undefined, {
-        style: 'currency',
-        currency: data?.restaurant.currency || 'USD',
-        maximumFractionDigits: 2,
-      }).format(value);
-    } catch {
-      return `${data?.restaurant.currency || 'USD'} ${value.toFixed(2)}`;
-    }
+    return formatReportMoney(value, data?.restaurant.currency);
   }
 
   if (checkingAccess || loading && branchAccess) return <DashboardLoader />;
@@ -290,12 +280,12 @@ export default function BranchReportsPage() {
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {metrics.map(({ label, value, detail, icon: MetricIcon }) => {
             return (
-              <article key={label} className="border-b p-4" style={{ borderColor: 'var(--portal-border)', background: 'var(--portal-surface)' }}>
+              <article key={label} className="min-w-0 overflow-hidden border-b p-4" style={{ borderColor: 'var(--portal-border)', background: 'var(--portal-surface)' }}>
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-[10px] font-black uppercase tracking-[0.12em]" style={{ color: 'var(--portal-text-muted)' }}>{label}</p>
-                  <MetricIcon className="h-4 w-4" style={{ color: 'var(--portal-accent)' }} />
+                  <p className="min-w-0 text-[10px] font-black uppercase tracking-[0.12em]" style={{ color: 'var(--portal-text-muted)' }}>{label}</p>
+                  <MetricIcon className="h-4 w-4 shrink-0" style={{ color: 'var(--portal-accent)' }} />
                 </div>
-                <p className="mt-3 text-xl font-black">{value}</p>
+                <p className="mt-3 max-w-full text-[clamp(1.05rem,1.55vw,1.3rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">{value}</p>
                 <p className="mt-1 text-[10px]" style={{ color: 'var(--portal-text-muted)' }}>{detail}</p>
               </article>
             );

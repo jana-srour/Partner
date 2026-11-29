@@ -18,6 +18,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { getOrderFinancialBucket, sumOrderAmounts } from '@/lib/order-financials';
 
 import {
+  formatReportMoney,
   getReportPeriodRange,
   getReportsData,
   type ReportsData,
@@ -164,17 +165,8 @@ export default function ReportsPage() {
     return { current, growth, currency: data?.restaurant.currency || 'USD' };
   }, [data, previousData]);
 
-  const formatMoney = (value: number) => {
-    try {
-      return new Intl.NumberFormat('en-US', {
-        style: 'currency',
-        currency: overview.currency,
-        maximumFractionDigits: 2,
-      }).format(value);
-    } catch {
-      return `${overview.currency} ${value.toFixed(2)}`;
-    }
-  };
+  const formatMoney = (value: number) =>
+    formatReportMoney(value, overview.currency);
 
   const cards = [
     [
@@ -269,39 +261,39 @@ export default function ReportsPage() {
         </div>
       )}
 
-      <section className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+      <section className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         {cards.map(([label, value, description]) => (
           <div
             key={label}
-            className="rounded-2xl border p-5"
+            className="min-w-0 overflow-hidden rounded-2xl border p-5"
             style={{
               background: 'var(--portal-surface)',
               borderColor: 'var(--portal-border)',
             }}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-start justify-between gap-2.5">
               <span
-                className="text-[10px] font-black uppercase tracking-[0.16em]"
+                className="min-w-0 text-[10px] font-black uppercase tracking-[0.16em] leading-snug"
                 style={{ color: 'var(--portal-text-muted)' }}
               >
                 {label}
               </span>
 
               <BarChart3
-                className="h-4 w-4"
+                className="h-4 w-4 shrink-0"
                 style={{ color: 'var(--portal-accent)' }}
               />
             </div>
 
             <div
-              className="mt-4 text-2xl font-black"
+              className="mt-4 max-w-full text-[clamp(1.05rem,1.6vw,1.4rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums"
               style={{ color: 'var(--portal-text)' }}
             >
               {value}
             </div>
 
             <div
-              className="mt-1 text-[10px]"
+              className="mt-1 text-[10px] leading-snug break-words"
               style={{ color: 'var(--portal-text-muted)' }}
             >
               {description}

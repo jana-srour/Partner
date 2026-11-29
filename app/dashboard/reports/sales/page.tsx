@@ -18,7 +18,12 @@ import {
 } from 'lucide-react';
 
 import {
-  getReportsData,
+  formatReportMoney,
+  getCurrencyDecimals,
+  getPeriodLabelText,
+  getReportsDataForPeriod,
+  normalizeCurrencyCode,
+  type ReportDateRange,
   type ReportOrder,
   type ReportsData,
 } from '@/lib/reports/data';
@@ -55,74 +60,31 @@ const PERIODS: Period[] = [
 /* Helpers                                                                    */
 /* -------------------------------------------------------------------------- */
 
-function isCompletedOrder(order: ReportOrder) {
-  return getOrderFinancialBucket(order.status) === 'delivered';
-}
-
-function getPeriodDays(period: Period) {
+function toReportPeriodKey(
+  period: Period,
+): '7d' | '30d' | '90d' | '12m' | 'custom' {
   switch (period) {
     case '7 days':
-      return 7;
-
+      return '7d';
     case '30 days':
-      return 30;
-
+      return '30d';
     case '90 days':
-      return 90;
-
+      return '90d';
     case '12 months':
-      return 365;
-
+      return '12m';
     default:
-      return 30;
+      return 'custom';
   }
 }
 
-function getRangeForPeriod(period: Period, customFrom?: string, customTo?: string) {
-  const now = new Date();
-  const from = new Date(now);
-  if (period === 'custom' && customFrom && customTo) {
-    const customStart = new Date(`${customFrom}T00:00:00`);
-    const customEnd = new Date(`${customTo}T00:00:00`);
-    customEnd.setDate(customEnd.getDate() + 1);
-    return { from: customStart.toISOString(), to: customEnd.toISOString() };
-  }
-
-  if (period === '12 months') {
-    from.setDate(from.getDate() - 365);
-  } else {
-    from.setDate(
-      from.getDate() -
-        getPeriodDays(
-          period === 'custom' ? '30 days' : period,
-        )
-    );
-  }
-
-  return {
-    from: from.toISOString(),
-    to: now.toISOString(),
-  };
+function isCompletedOrder(order: ReportOrder) {
+  return getOrderFinancialBucket(order.status) === 'delivered';
 }
 
 function startOfDay(date: Date) {
   const result = new Date(date);
 
   result.setHours(0, 0, 0, 0);
-
-  return result;
-}
-
-function startOfWeek(date: Date) {
-  const result = startOfDay(date);
-  const day = result.getDay();
-
-  // Monday = 0
-  const diff = day === 0 ? 6 : day - 1;
-
-  result.setDate(
-    result.getDate() - diff
-  );
 
   return result;
 }
@@ -135,38 +97,35 @@ function startOfMonth(date: Date) {
   );
 }
 
+function localDateKey(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(
+    2,
+    '0'
+  )}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
 function formatMoney(
   value: number,
   currency: string
 ) {
-  try {
-    return new Intl.NumberFormat(undefined, {
-      style: 'currency',
-      currency: currency || 'USD',
-      maximumFractionDigits: 2,
-    }).format(value);
-  } catch {
-    return `${value.toFixed(2)} ${
-      currency || ''
-    }`.trim();
-  }
+  return formatReportMoney(value, currency);
 }
 
 function formatCompactMoney(
   value: number,
   currency: string
 ) {
+  const code = normalizeCurrencyCode(currency);
+  const decimals = getCurrencyDecimals(code);
   try {
-    return new Intl.NumberFormat(undefined, {
+    return new Intl.NumberFormat('en-US', {
       style: 'currency',
-      currency: currency || 'USD',
+      currency: code,
       notation: 'compact',
-      maximumFractionDigits: 1,
+      maximumFractionDigits: decimals === 0 ? 1 : 1,
     }).format(value);
   } catch {
-    return `${value.toFixed(0)} ${
-      currency || ''
-    }`.trim();
+    return `${value.toFixed(0)} ${code}`.trim();
   }
 }
 
@@ -203,255 +162,149 @@ function getPendingRevenue(orders: ReportOrder[]) {
   return sumOrderAmounts(orders, 'pending');
 }
 
-function getPeriodLabel(
-  period: Period
-) {
-  switch (period) {
-    case '7 days':
-      return 'Last 7 days';
-
-    case '30 days':
-      return 'Last 30 days';
-
-    case '90 days':
-      return 'Last 90 days';
-
-    case '12 months':
-      return 'Last 12 months';
-  }
-}
-
 /* -------------------------------------------------------------------------- */
 /* Chart builders                                                             */
 /* -------------------------------------------------------------------------- */
 
-function buildDailyRevenueData(
+function buildRevenueChartData(
   orders: ReportOrder[],
-  days: number
+  range: ReportDateRange,
+  period: Period,
 ): RevenuePoint[] {
-  const completed = orders.filter(
-    isCompletedOrder
+  const completed = orders.filter(isCompletedOrder);
+  const endDate = range.to ? new Date(range.to) : new Date();
+  const startDate = range.from
+    ? new Date(range.from)
+    : (() => {
+        const d = startOfDay(endDate);
+        d.setDate(d.getDate() - (period === '7 days' ? 6 : 29));
+        return d;
+      })();
+
+  const durationDays = Math.max(
+    1,
+    Math.ceil((endDate.getTime() - startDate.getTime()) / 86400000),
   );
 
-  const now = new Date();
   const points: RevenuePoint[] = [];
 
-  for (let i = days - 1; i >= 0; i--) {
-    const date = startOfDay(
-      new Date(now)
-    );
+  if (durationDays <= 35) {
+    const cursor = new Date(startDate);
+    while (cursor < endDate) {
+      const bucketStart = new Date(cursor);
+      const bucketEnd = new Date(cursor);
+      bucketEnd.setDate(bucketEnd.getDate() + 1);
+      const effectiveEnd = bucketEnd > endDate ? endDate : bucketEnd;
 
-    date.setDate(
-      date.getDate() - i
-    );
-
-    const key = date
-      .toISOString()
-      .slice(0, 10);
-
-    const matchingOrders =
-      completed.filter((order) => {
-        const orderDate = startOfDay(
-          new Date(order.created_at)
-        );
-
+      const matchingOrders = completed.filter((order) => {
+        const orderTime = new Date(order.created_at).getTime();
         return (
-          orderDate.getTime() ===
-          date.getTime()
+          orderTime >= bucketStart.getTime() &&
+          orderTime < effectiveEnd.getTime()
         );
       });
 
-    const value =
-      matchingOrders.reduce(
-        (sum, order) =>
-          sum + Number(order.total || 0),
-        0
+      const value = matchingOrders.reduce(
+        (sum, order) => sum + Number(order.total || 0),
+        0,
       );
 
-    points.push({
-      key,
+      points.push({
+        key: localDateKey(bucketStart),
+        label:
+          durationDays <= 7
+            ? formatDayLabel(bucketStart)
+            : formatShortDate(bucketStart),
+        tooltipLabel: new Intl.DateTimeFormat(undefined, {
+          weekday: 'long',
+          month: 'long',
+          day: 'numeric',
+          year: 'numeric',
+        }).format(bucketStart),
+        value,
+        orders: matchingOrders.length,
+        showLabel: durationDays <= 30,
+      });
 
-      label:
-        days <= 7
-          ? formatDayLabel(date)
-          : formatShortDate(date),
+      cursor.setDate(cursor.getDate() + 1);
+    }
 
-      tooltipLabel:
-        new Intl.DateTimeFormat(
-          undefined,
-          {
-            weekday: 'long',
-            month: 'long',
-            day: 'numeric',
-            year: 'numeric',
-          }
-        ).format(date),
-
-      value,
-
-      orders:
-        matchingOrders.length,
-
-      showLabel:
-        days <= 30,
-    });
+    return points;
   }
 
-  return points;
-}
+  if (durationDays <= 120) {
+    const cursor = new Date(startDate);
+    while (cursor < endDate) {
+      const weekStart = new Date(cursor);
+      const weekEnd = new Date(weekStart);
+      weekEnd.setDate(weekEnd.getDate() + 7);
+      const effectiveEnd = weekEnd > endDate ? endDate : weekEnd;
 
-function buildWeeklyRevenueData(
-  orders: ReportOrder[]
-): RevenuePoint[] {
-  const completed = orders.filter(
-    isCompletedOrder
-  );
-
-  const now = new Date();
-  const currentWeek =
-    startOfWeek(now);
-
-  const points: RevenuePoint[] = [];
-
-  for (let i = 12; i >= 0; i--) {
-    const weekStart =
-      new Date(currentWeek);
-
-    weekStart.setDate(
-      weekStart.getDate() -
-        i * 7
-    );
-
-    const weekEnd =
-      new Date(weekStart);
-
-    weekEnd.setDate(
-      weekEnd.getDate() + 7
-    );
-
-    const matchingOrders =
-      completed.filter((order) => {
-        const date = new Date(
-          order.created_at
-        );
-
+      const matchingOrders = completed.filter((order) => {
+        const orderTime = new Date(order.created_at).getTime();
         return (
-          date >= weekStart &&
-          date < weekEnd
+          orderTime >= weekStart.getTime() &&
+          orderTime < effectiveEnd.getTime()
         );
       });
 
-    const value =
-      matchingOrders.reduce(
-        (sum, order) =>
-          sum + Number(order.total || 0),
-        0
+      const value = matchingOrders.reduce(
+        (sum, order) => sum + Number(order.total || 0),
+        0,
       );
 
-    points.push({
-      key:
-        weekStart.toISOString(),
+      points.push({
+        key: localDateKey(weekStart),
+        label: formatShortDate(weekStart),
+        tooltipLabel: `Week of ${new Intl.DateTimeFormat(undefined, {
+          month: 'long',
+          day: 'numeric',
+          year: 'numeric',
+        }).format(weekStart)}`,
+        value,
+        orders: matchingOrders.length,
+        showLabel: true,
+      });
 
-      label:
-        formatShortDate(
-          weekStart
-        ),
+      cursor.setDate(cursor.getDate() + 7);
+    }
 
-      tooltipLabel:
-        `Week of ${new Intl.DateTimeFormat(
-          undefined,
-          {
-            month: 'long',
-            day: 'numeric',
-            year: 'numeric',
-          }
-        ).format(weekStart)}`,
-
-      value,
-
-      orders:
-        matchingOrders.length,
-
-      showLabel: true,
-    });
+    return points;
   }
 
-  return points;
-}
+  const cursor = startOfMonth(startDate);
+  while (cursor < endDate) {
+    const monthStart = new Date(cursor);
+    const monthEnd = startOfMonth(
+      new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 1),
+    );
+    const sliceStart =
+      monthStart < startDate ? startDate.getTime() : monthStart.getTime();
+    const sliceEnd = monthEnd > endDate ? endDate.getTime() : monthEnd.getTime();
 
-function buildMonthlyRevenueData(
-  orders: ReportOrder[]
-): RevenuePoint[] {
-  const completed = orders.filter(
-    isCompletedOrder
-  );
+    const matchingOrders = completed.filter((order) => {
+      const orderTime = new Date(order.created_at).getTime();
+      return orderTime >= sliceStart && orderTime < sliceEnd;
+    });
 
-  const now = new Date();
-  const points: RevenuePoint[] = [];
-
-  for (let i = 11; i >= 0; i--) {
-    const monthStart =
-      startOfMonth(
-        new Date(
-          now.getFullYear(),
-          now.getMonth() - i,
-          1
-        )
-      );
-
-    const monthEnd =
-      startOfMonth(
-        new Date(
-          now.getFullYear(),
-          now.getMonth() - i + 1,
-          1
-        )
-      );
-
-    const matchingOrders =
-      completed.filter((order) => {
-        const date = new Date(
-          order.created_at
-        );
-
-        return (
-          date >= monthStart &&
-          date < monthEnd
-        );
-      });
-
-    const value =
-      matchingOrders.reduce(
-        (sum, order) =>
-          sum + Number(order.total || 0),
-        0
-      );
+    const value = matchingOrders.reduce(
+      (sum, order) => sum + Number(order.total || 0),
+      0,
+    );
 
     points.push({
-      key:
-        monthStart.toISOString(),
-
-      label:
-        formatMonthLabel(
-          monthStart
-        ),
-
-      tooltipLabel:
-        new Intl.DateTimeFormat(
-          undefined,
-          {
-            month: 'long',
-            year: 'numeric',
-          }
-        ).format(monthStart),
-
+      key: `${monthStart.getFullYear()}-${String(monthStart.getMonth() + 1).padStart(2, '0')}`,
+      label: formatMonthLabel(monthStart),
+      tooltipLabel: new Intl.DateTimeFormat(undefined, {
+        month: 'long',
+        year: 'numeric',
+      }).format(monthStart),
       value,
-
-      orders:
-        matchingOrders.length,
-
+      orders: matchingOrders.length,
       showLabel: true,
     });
+
+    cursor.setMonth(cursor.getMonth() + 1);
   }
 
   return points;
@@ -469,6 +322,8 @@ export default function SalesReportPage() {
 
   const [data, setData] =
     useState<ReportsData | null>(null);
+  const [loadedRange, setLoadedRange] =
+    useState<ReportDateRange>({});
 
   const [loading, setLoading] =
     useState(true);
@@ -490,21 +345,27 @@ export default function SalesReportPage() {
     let active = true;
 
     async function load() {
+      if (period === 'custom' && (!customFrom || !customTo)) {
+        return;
+      }
+
       try {
         setLoading(true);
         setError(null);
 
-        const range =
-          getRangeForPeriod(period, customFrom, customTo);
-
-        const result =
-          await getReportsData(range);
+        const { data: result, range } =
+          await getReportsDataForPeriod(
+            toReportPeriodKey(period),
+            customFrom,
+            customTo,
+          );
 
         if (!active) {
           return;
         }
 
         setData(result);
+        setLoadedRange(range);
       } catch (err) {
         console.error(
           'Sales report loading failed:',
@@ -622,30 +483,14 @@ export default function SalesReportPage() {
       return [];
     }
 
-    if (period === '7 days') {
-      return buildDailyRevenueData(
-        data.orders,
-        7
-      );
-    }
+    return buildRevenueChartData(data.orders, loadedRange, period);
+  }, [data, loadedRange, period]);
 
-    if (period === '30 days') {
-      return buildDailyRevenueData(
-        data.orders,
-        30
-      );
-    }
-
-    if (period === '90 days') {
-      return buildWeeklyRevenueData(
-        data.orders
-      );
-    }
-
-    return buildMonthlyRevenueData(
-      data.orders
-    );
-  }, [data, period]);
+  const periodLabel = getPeriodLabelText(
+    toReportPeriodKey(period),
+    customFrom,
+    customTo,
+  );
 
   /* ------------------------------------------------------------------------ */
   /* Chart calculations                                                       */
@@ -1118,11 +963,11 @@ export default function SalesReportPage() {
         {/* KPI cards                                                          */}
         {/* ------------------------------------------------------------------ */}
 
-        <section className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-5">
+        <section className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           {/* Revenue */}
-          <div className="min-w-0 rounded-2xl border border-[var(--portal-border)] bg-[var(--portal-surface)] p-5">
+          <div className="min-w-0 overflow-hidden rounded-2xl border border-[var(--portal-border)] bg-[var(--portal-surface)] p-5">
             <div className="flex items-center justify-between">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--portal-accent-soft)] text-[var(--portal-accent)]">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--portal-accent-soft)] text-[var(--portal-accent)]">
                 <BarChart3 className="h-4 w-4" />
               </div>
             </div>
@@ -1131,7 +976,7 @@ export default function SalesReportPage() {
               Revenue
             </div>
 
-            <div className="mt-1 truncate text-2xl font-black tabular-nums">
+            <div className="mt-1 max-w-full text-[clamp(1rem,1.55vw,1.375rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
               {formatMoney(
                 totalRevenue,
                 data.restaurant
@@ -1140,15 +985,13 @@ export default function SalesReportPage() {
             </div>
 
             <div className="mt-1 text-[10px] text-[var(--portal-text-muted)]">
-              {getPeriodLabel(
-                period
-              )}
+              {periodLabel}
             </div>
           </div>
 
           {/* Orders */}
-          <div className="min-w-0 rounded-2xl border border-[var(--portal-border)] bg-[var(--portal-surface)] p-5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--portal-accent-soft)] text-[var(--portal-accent)]">
+          <div className="min-w-0 overflow-hidden rounded-2xl border border-[var(--portal-border)] bg-[var(--portal-surface)] p-5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--portal-accent-soft)] text-[var(--portal-accent)]">
               <ShoppingBag className="h-4 w-4" />
             </div>
 
@@ -1156,7 +999,7 @@ export default function SalesReportPage() {
               Orders
             </div>
 
-            <div className="mt-1 text-2xl font-black tabular-nums">
+            <div className="mt-1 max-w-full text-[clamp(1rem,1.55vw,1.375rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
               {formatNumber(
                 totalOrders
               )}
@@ -1168,8 +1011,8 @@ export default function SalesReportPage() {
           </div>
 
           {/* Pending value */}
-          <div className="min-w-0 rounded-2xl border border-[var(--portal-border)] bg-[var(--portal-surface)] p-5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--portal-accent-soft)] text-[var(--portal-accent)]">
+          <div className="min-w-0 overflow-hidden rounded-2xl border border-[var(--portal-border)] bg-[var(--portal-surface)] p-5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--portal-accent-soft)] text-[var(--portal-accent)]">
               <Clock3 className="h-4 w-4" />
             </div>
 
@@ -1177,7 +1020,7 @@ export default function SalesReportPage() {
               Awaiting payment
             </div>
 
-            <div className="mt-1 truncate text-2xl font-black tabular-nums">
+            <div className="mt-1 max-w-full text-[clamp(1rem,1.55vw,1.375rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
               {formatMoney(pendingRevenue, data.restaurant.currency)}
             </div>
 
@@ -1187,8 +1030,8 @@ export default function SalesReportPage() {
           </div>
 
           {/* Average order */}
-          <div className="min-w-0 rounded-2xl border border-[var(--portal-border)] bg-[var(--portal-surface)] p-5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--portal-accent-soft)] text-[var(--portal-accent)]">
+          <div className="min-w-0 overflow-hidden rounded-2xl border border-[var(--portal-border)] bg-[var(--portal-surface)] p-5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--portal-accent-soft)] text-[var(--portal-accent)]">
               <Activity className="h-4 w-4" />
             </div>
 
@@ -1196,7 +1039,7 @@ export default function SalesReportPage() {
               Average order
             </div>
 
-            <div className="mt-1 text-2xl font-black tabular-nums">
+            <div className="mt-1 max-w-full text-[clamp(1rem,1.55vw,1.375rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
               {formatMoney(
                 averageOrder,
                 data.restaurant
@@ -1211,9 +1054,9 @@ export default function SalesReportPage() {
           </div>
 
           {/* Cancelled */}
-          <div className="min-w-0 rounded-2xl border border-[var(--portal-border)] bg-[var(--portal-surface)] p-5">
-            <div className="flex items-center justify-between">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-red-500/10 text-red-400">
+          <div className="min-w-0 overflow-hidden rounded-2xl border border-[var(--portal-border)] bg-[var(--portal-surface)] p-5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-red-500/10 text-red-400">
                 <XCircle className="h-4 w-4" />
               </div>
 
@@ -1237,7 +1080,7 @@ export default function SalesReportPage() {
               Cancelled / rejected
             </div>
 
-            <div className="mt-1 text-2xl font-black tabular-nums">
+            <div className="mt-1 max-w-full text-[clamp(1rem,1.55vw,1.375rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
               {formatNumber(
                 cancelledOrders.length
               )}
@@ -1308,19 +1151,19 @@ export default function SalesReportPage() {
 
           {/* Chart summary */}
           <div className="grid border-t border-[var(--portal-border)] sm:grid-cols-3">
-            <div className="border-b border-[var(--portal-border)] p-4 sm:border-b-0 sm:border-r">
+            <div className="min-w-0 overflow-hidden border-b border-[var(--portal-border)] p-4 sm:border-b-0 sm:border-r">
               <div className="text-[9px] font-bold uppercase tracking-[0.15em] text-[var(--portal-text-muted)]">
                 Peak period
               </div>
 
-              <div className="mt-1 text-sm font-black">
+              <div className="mt-1 text-sm font-black break-words">
                 {peakPoint
                   ? peakPoint.label
                   : '—'}
               </div>
 
               {peakPoint && (
-                <div className="mt-0.5 text-[10px] tabular-nums text-[var(--portal-text-muted)]">
+                <div className="mt-0.5 text-[10px] break-words [overflow-wrap:anywhere] tabular-nums text-[var(--portal-text-muted)]">
                   {formatMoney(
                     peakPoint.value,
                     data.restaurant
@@ -1330,12 +1173,12 @@ export default function SalesReportPage() {
               )}
             </div>
 
-            <div className="border-b border-[var(--portal-border)] p-4 sm:border-b-0 sm:border-r">
+            <div className="min-w-0 overflow-hidden border-b border-[var(--portal-border)] p-4 sm:border-b-0 sm:border-r">
               <div className="text-[9px] font-bold uppercase tracking-[0.15em] text-[var(--portal-text-muted)]">
                 Total revenue
               </div>
 
-              <div className="mt-1 text-sm font-black tabular-nums">
+              <div className="mt-1 max-w-full text-sm font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
                 {formatMoney(
                   totalRevenue,
                   data.restaurant
@@ -1344,18 +1187,16 @@ export default function SalesReportPage() {
               </div>
 
               <div className="mt-0.5 text-[10px] text-[var(--portal-text-muted)]">
-                {getPeriodLabel(
-                  period
-                )}
+                {periodLabel}
               </div>
             </div>
 
-            <div className="p-4">
+            <div className="min-w-0 overflow-hidden p-4">
               <div className="text-[9px] font-bold uppercase tracking-[0.15em] text-[var(--portal-text-muted)]">
                 Average order
               </div>
 
-              <div className="mt-1 text-sm font-black tabular-nums">
+              <div className="mt-1 max-w-full text-sm font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
                 {formatMoney(
                   averageOrder,
                   data.restaurant
@@ -1529,16 +1370,16 @@ export default function SalesReportPage() {
                   key={
                     row.key
                   }
-                  className="p-4"
+                  className="min-w-0 overflow-hidden p-4"
                 >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
                       <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--portal-accent-soft)] text-[10px] font-black text-[var(--portal-accent)]">
                         {index +
                           1}
                       </div>
 
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="truncate text-xs font-bold">
                           {
                             row.label
@@ -1553,8 +1394,8 @@ export default function SalesReportPage() {
                       </div>
                     </div>
 
-                    <div className="shrink-0 text-right">
-                      <div className="text-xs font-black tabular-nums">
+                    <div className="min-w-0 max-w-full text-right">
+                      <div className="max-w-full text-xs font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
                         {formatMoney(
                           row.value,
                           data.restaurant
@@ -1571,25 +1412,25 @@ export default function SalesReportPage() {
                     </div>
                   </div>
 
-                  <div className="mt-4 grid grid-cols-2 gap-2">
-                    <div className="rounded-xl border border-[var(--portal-border)] bg-[var(--portal-background)] p-3">
+                  <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div className="min-w-0 overflow-hidden rounded-xl border border-[var(--portal-border)] bg-[var(--portal-background)] p-3">
                       <div className="text-[9px] font-bold uppercase tracking-wider text-[var(--portal-text-muted)]">
                         Orders
                       </div>
 
-                      <div className="mt-1 text-sm font-black tabular-nums">
+                      <div className="mt-1 max-w-full text-sm font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
                         {formatNumber(
                           row.orders
                         )}
                       </div>
                     </div>
 
-                    <div className="rounded-xl border border-[var(--portal-border)] bg-[var(--portal-background)] p-3">
+                    <div className="min-w-0 overflow-hidden rounded-xl border border-[var(--portal-border)] bg-[var(--portal-background)] p-3">
                       <div className="text-[9px] font-bold uppercase tracking-wider text-[var(--portal-text-muted)]">
                         Avg order
                       </div>
 
-                      <div className="mt-1 text-sm font-black tabular-nums">
+                      <div className="mt-1 max-w-full text-sm font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
                         {formatMoney(
                           row.average,
                           data.restaurant
@@ -1618,34 +1459,34 @@ export default function SalesReportPage() {
         {/* ------------------------------------------------------------------ */}
 
         <section className="grid gap-4 lg:grid-cols-2">
-          <div className="rounded-2xl border border-[var(--portal-border)] bg-[var(--portal-surface)] p-5">
+          <div className="min-w-0 overflow-hidden rounded-2xl border border-[var(--portal-border)] bg-[var(--portal-surface)] p-5">
             <div className="flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
 
               <h2 className="text-sm font-black">
                 Revenue quality
               </h2>
             </div>
 
-            <div className="mt-5 grid grid-cols-2 gap-3">
-              <div className="rounded-xl border border-[var(--portal-border)] bg-[var(--portal-background)] p-4">
+            <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="min-w-0 overflow-hidden rounded-xl border border-[var(--portal-border)] bg-[var(--portal-background)] p-4">
                 <div className="text-[9px] font-bold uppercase tracking-wider text-[var(--portal-text-muted)]">
                   Valid orders
                 </div>
 
-                <div className="mt-2 text-xl font-black tabular-nums">
+                <div className="mt-2 max-w-full text-[clamp(1.05rem,1.6vw,1.25rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
                   {formatNumber(
                     totalOrders
                   )}
                 </div>
               </div>
 
-              <div className="rounded-xl border border-[var(--portal-border)] bg-[var(--portal-background)] p-4">
+              <div className="min-w-0 overflow-hidden rounded-xl border border-[var(--portal-border)] bg-[var(--portal-background)] p-4">
                 <div className="text-[9px] font-bold uppercase tracking-wider text-[var(--portal-text-muted)]">
                   Revenue / order
                 </div>
 
-                <div className="mt-2 text-xl font-black tabular-nums">
+                <div className="mt-2 max-w-full text-[clamp(1.05rem,1.6vw,1.25rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
                   {formatMoney(
                     averageOrder,
                     data.restaurant
@@ -1656,24 +1497,22 @@ export default function SalesReportPage() {
             </div>
           </div>
 
-          <div className="rounded-2xl border border-[var(--portal-border)] bg-[var(--portal-surface)] p-5">
+          <div className="min-w-0 overflow-hidden rounded-2xl border border-[var(--portal-border)] bg-[var(--portal-surface)] p-5">
             <div className="flex items-center gap-2">
-              <Clock3 className="h-4 w-4 text-[var(--portal-accent)]" />
+              <Clock3 className="h-4 w-4 shrink-0 text-[var(--portal-accent)]" />
 
               <h2 className="text-sm font-black">
                 Reporting period
               </h2>
             </div>
 
-            <div className="mt-5 rounded-xl border border-[var(--portal-border)] bg-[var(--portal-background)] p-4">
+            <div className="mt-5 min-w-0 overflow-hidden rounded-xl border border-[var(--portal-border)] bg-[var(--portal-background)] p-4">
               <div className="text-[9px] font-bold uppercase tracking-wider text-[var(--portal-text-muted)]">
                 Current view
               </div>
 
-              <div className="mt-2 text-lg font-black">
-                {getPeriodLabel(
-                  period
-                )}
+              <div className="mt-2 max-w-full text-lg font-black leading-tight break-words [overflow-wrap:anywhere]">
+                {periodLabel}
               </div>
 
               <div className="mt-1 text-[10px] text-[var(--portal-text-muted)]">
@@ -1723,9 +1562,7 @@ export default function SalesReportPage() {
                   </span>
 
                   <span>
-                    {getPeriodLabel(
-                      period
-                    )}
+                    {periodLabel}
                   </span>
 
                   <span>
@@ -1837,12 +1674,12 @@ export default function SalesReportPage() {
             {/* ---------------------------------------------------------------- */}
 
             <div className="grid shrink-0 border-t border-[var(--portal-border)] bg-[var(--portal-surface)] sm:grid-cols-4">
-              <div className="border-b border-[var(--portal-border)] p-4 sm:border-b-0 sm:border-r">
+              <div className="min-w-0 overflow-hidden border-b border-[var(--portal-border)] p-4 sm:border-b-0 sm:border-r">
                 <div className="text-[9px] font-bold uppercase tracking-wider text-[var(--portal-text-muted)]">
                   Revenue
                 </div>
 
-                <div className="mt-1 text-sm font-black tabular-nums">
+                <div className="mt-1 max-w-full text-sm font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
                   {formatMoney(
                     totalRevenue,
                     data.restaurant
@@ -1851,24 +1688,24 @@ export default function SalesReportPage() {
                 </div>
               </div>
 
-              <div className="border-b border-[var(--portal-border)] p-4 sm:border-b-0 sm:border-r">
+              <div className="min-w-0 overflow-hidden border-b border-[var(--portal-border)] p-4 sm:border-b-0 sm:border-r">
                 <div className="text-[9px] font-bold uppercase tracking-wider text-[var(--portal-text-muted)]">
                   Orders
                 </div>
 
-                <div className="mt-1 text-sm font-black tabular-nums">
+                <div className="mt-1 max-w-full text-sm font-black leading-tight break-words tabular-nums">
                   {formatNumber(
                     totalOrders
                   )}
                 </div>
               </div>
 
-              <div className="border-b border-[var(--portal-border)] p-4 sm:border-b-0 sm:border-r">
+              <div className="min-w-0 overflow-hidden border-b border-[var(--portal-border)] p-4 sm:border-b-0 sm:border-r">
                 <div className="text-[9px] font-bold uppercase tracking-wider text-[var(--portal-text-muted)]">
                   Average order
                 </div>
 
-                <div className="mt-1 text-sm font-black tabular-nums">
+                <div className="mt-1 max-w-full text-sm font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
                   {formatMoney(
                     averageOrder,
                     data.restaurant
@@ -1877,19 +1714,19 @@ export default function SalesReportPage() {
                 </div>
               </div>
 
-              <div className="p-4">
+              <div className="min-w-0 overflow-hidden p-4">
                 <div className="text-[9px] font-bold uppercase tracking-wider text-[var(--portal-text-muted)]">
                   Peak
                 </div>
 
-                <div className="mt-1 text-sm font-black">
+                <div className="mt-1 text-sm font-black break-words">
                   {peakPoint
                     ? peakPoint.label
                     : '—'}
                 </div>
 
                 {peakPoint && (
-                  <div className="text-[10px] tabular-nums text-[var(--portal-text-muted)]">
+                  <div className="text-[10px] break-words [overflow-wrap:anywhere] tabular-nums text-[var(--portal-text-muted)]">
                     {formatMoney(
                       peakPoint.value,
                       data.restaurant

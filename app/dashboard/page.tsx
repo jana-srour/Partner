@@ -1022,7 +1022,7 @@ export default function DashboardPage() {
         )}
 
         {/* MAIN KPI CARDS */}
-        <section className="grid grid-cols-2 gap-4 xl:grid-cols-6">
+        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
           {[
             {
               label: 'Today revenue',
@@ -1070,36 +1070,23 @@ export default function DashboardPage() {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.3, delay: idx * 0.04 }}
                 whileHover={{ y: -3 }}
-                className="rounded-2xl border p-5 shadow-sm transition-shadow hover:shadow-md"
+                className="min-w-0 overflow-hidden rounded-2xl border p-5 shadow-sm transition-shadow hover:shadow-md"
                 style={{
                   borderColor: 'var(--portal-border)',
                   background: 'var(--portal-surface)',
                   color: 'var(--portal-text)',
                 }}
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p
-                      className="text-[9px] font-black uppercase tracking-[0.16em]"
-                      style={{ color: 'var(--portal-accent)' }}
-                    >
-                      {card.label}
-                    </p>
-
-                    <p className="mt-4 text-2xl font-black">
-                      {card.value}
-                    </p>
-
-                    <p
-                      className="mt-1 text-[10px]"
-                      style={{ color: 'var(--portal-text)' }}
-                    >
-                      {card.detail}
-                    </p>
-                  </div>
+                <div className="flex items-start justify-between gap-2.5">
+                  <p
+                    className="min-w-0 text-[9px] font-black uppercase tracking-[0.16em] leading-snug"
+                    style={{ color: 'var(--portal-accent)' }}
+                  >
+                    {card.label}
+                  </p>
 
                   <div
-                    className="flex h-9 w-9 items-center justify-center rounded-xl"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
                     style={{
                       background: 'var(--portal-accent-soft)',
                       color: 'var(--portal-accent)',
@@ -1108,6 +1095,17 @@ export default function DashboardPage() {
                     <Icon className="h-4 w-4" />
                   </div>
                 </div>
+
+                <p className="mt-3 max-w-full text-[clamp(1.05rem,1.5vw,1.4rem)] font-black leading-tight tracking-tight break-words [overflow-wrap:anywhere] tabular-nums">
+                  {card.value}
+                </p>
+
+                <p
+                  className="mt-1.5 text-[10px] leading-snug break-words"
+                  style={{ color: 'var(--portal-text)' }}
+                >
+                  {card.detail}
+                </p>
               </motion.div>
             );
           })}
@@ -1216,7 +1214,7 @@ export default function DashboardPage() {
             </div>
 
             {/* STATISTIC SUMMARY */}
-            <div className="grid grid-cols-2 divide-x border-b lg:grid-cols-4"
+            <div className="grid grid-cols-1 divide-y border-b sm:grid-cols-2 sm:divide-y-0 sm:divide-x lg:grid-cols-4"
               style={{
                 borderColor: 'var(--portal-border)',
               }}
@@ -1250,7 +1248,7 @@ export default function DashboardPage() {
               ].map((item) => (
                 <div
                   key={item.label}
-                  className="p-4 sm:p-5"
+                  className="min-w-0 overflow-hidden p-4 sm:p-5"
                   style={{ borderColor: 'var(--portal-border)' }}
                 >
                   <p
@@ -1260,7 +1258,7 @@ export default function DashboardPage() {
                     {item.label}
                   </p>
 
-                  <p className="mt-2 text-lg font-black sm:text-xl">
+                  <p className="mt-2 max-w-full text-base font-black sm:text-lg leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
                     {item.value}
                   </p>
                 </div>
@@ -1568,7 +1566,7 @@ export default function DashboardPage() {
                 borderColor: 'var(--portal-border)',
               }}
             >
-              <div>
+              <div className="min-w-0">
                 <p
                   className="text-[9px] font-black uppercase tracking-[0.14em]"
                   style={{ color: 'var(--portal-text)' }}
@@ -1576,12 +1574,12 @@ export default function DashboardPage() {
                   Peak revenue
                 </p>
 
-                <p className="mt-1 text-sm font-black">
+                <p className="mt-1 text-sm font-black break-words">
                   {analytics.peakRevenueDay.fullLabel || '—'}
                 </p>
 
                 <p
-                  className="mt-0.5 text-[10px]"
+                  className="mt-0.5 text-[11px] font-semibold break-words [overflow-wrap:anywhere] tabular-nums"
                   style={{ color: 'var(--portal-text)' }}
                 >
                   {formatCurrency(
@@ -1932,36 +1930,23 @@ export default function DashboardPage() {
               <a
                 key={card.label}
                 href={card.href}
-                className="rounded-2xl border p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+                className="min-w-0 overflow-hidden rounded-2xl border p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
                 style={{
                   borderColor: 'var(--portal-border)',
                   background: 'var(--portal-surface)',
                   color: 'var(--portal-text)',
                 }}
               >
-                <div className="flex items-start justify-between">
-                  <div>
-                    <p
-                      className="text-[9px] font-black uppercase tracking-[0.16em]"
-                      style={{ color: 'var(--portal-accent)' }}
-                    >
-                      {card.label}
-                    </p>
-
-                    <p className="mt-3 text-2xl font-black">
-                      {card.value}
-                    </p>
-
-                    <p
-                      className="mt-1 text-xs"
-                      style={{ color: 'var(--portal-text)' }}
-                    >
-                      {card.detail}
-                    </p>
-                  </div>
+                <div className="flex items-start justify-between gap-2.5">
+                  <p
+                    className="min-w-0 text-[9px] font-black uppercase tracking-[0.16em]"
+                    style={{ color: 'var(--portal-accent)' }}
+                  >
+                    {card.label}
+                  </p>
 
                   <div
-                    className="flex h-9 w-9 items-center justify-center rounded-xl"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
                     style={{
                       background: 'var(--portal-accent-soft)',
                       color: 'var(--portal-accent)',
@@ -1970,6 +1955,17 @@ export default function DashboardPage() {
                     <Icon className="h-4 w-4" />
                   </div>
                 </div>
+
+                <p className="mt-3 max-w-full text-[clamp(1.1rem,1.6vw,1.45rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
+                  {card.value}
+                </p>
+
+                <p
+                  className="mt-1 text-xs break-words"
+                  style={{ color: 'var(--portal-text)' }}
+                >
+                  {card.detail}
+                </p>
 
                 <span
                   className="mt-4 inline-block text-[10px] font-black uppercase tracking-[0.14em]"
@@ -2049,7 +2045,7 @@ export default function DashboardPage() {
               ].map(([label, value, detail]) => (
                 <div
                   key={label}
-                  className="rounded-2xl border p-4"
+                  className="min-w-0 overflow-hidden rounded-2xl border p-4"
                   style={{
                     borderColor: 'var(--portal-border)',
                     background: 'var(--portal-background)',
@@ -2062,7 +2058,7 @@ export default function DashboardPage() {
                     {label}
                   </p>
 
-                  <p className="mt-3 text-2xl font-black">
+                  <p className="mt-3 max-w-full text-[clamp(1.1rem,1.6vw,1.45rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
                     {value}
                   </p>
 
@@ -2166,15 +2162,15 @@ export default function DashboardPage() {
         {/* WEEKLY OPERATIONAL SUMMARY */}
         <section className="mt-5 grid gap-4 sm:grid-cols-3">
           <div
-            className="rounded-2xl border p-5"
+            className="min-w-0 overflow-hidden rounded-2xl border p-5"
             style={{
               borderColor: 'var(--portal-border)',
               background: 'var(--portal-surface)',
             }}
           >
-            <div className="flex items-center gap-3">
+            <div className="flex items-start gap-3 min-w-0">
               <div
-                className="flex h-9 w-9 items-center justify-center rounded-xl"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
                 style={{
                   background: 'var(--portal-accent-soft)',
                   color: 'var(--portal-accent)',
@@ -2183,7 +2179,7 @@ export default function DashboardPage() {
                 <CalendarClock className="h-4 w-4" />
               </div>
 
-              <div>
+              <div className="min-w-0 flex-1">
                 <p
                   className="text-[9px] font-black uppercase tracking-[0.15em]"
                   style={{ color: 'var(--portal-text)' }}
@@ -2191,7 +2187,7 @@ export default function DashboardPage() {
                   Weekly orders
                 </p>
 
-                <p className="text-xl font-black">
+                <p className="mt-1 max-w-full text-[clamp(1.05rem,1.5vw,1.25rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
                   {weeklyOrders.length}
                 </p>
               </div>
@@ -2199,15 +2195,15 @@ export default function DashboardPage() {
           </div>
 
           <div
-            className="rounded-2xl border p-5"
+            className="min-w-0 overflow-hidden rounded-2xl border p-5"
             style={{
               borderColor: 'var(--portal-border)',
               background: 'var(--portal-surface)',
             }}
           >
-            <div className="flex items-center gap-3">
+            <div className="flex items-start gap-3 min-w-0">
               <div
-                className="flex h-9 w-9 items-center justify-center rounded-xl"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
                 style={{
                   background: 'var(--portal-accent-soft)',
                   color: 'var(--portal-accent)',
@@ -2216,7 +2212,7 @@ export default function DashboardPage() {
                 <DollarSign className="h-4 w-4" />
               </div>
 
-              <div>
+              <div className="min-w-0 flex-1">
                 <p
                   className="text-[9px] font-black uppercase tracking-[0.15em]"
                   style={{ color: 'var(--portal-text)' }}
@@ -2224,13 +2220,13 @@ export default function DashboardPage() {
                   Weekly revenue
                 </p>
 
-                <p className="text-xl font-black">
+                <p className="mt-1 max-w-full text-[clamp(1.05rem,1.5vw,1.25rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
                   {formatCurrency(
                     weeklyRevenue,
                     stats.restaurant.currency
                   )}
                 </p>
-                <p className="mt-1 text-[10px]" style={{ color: 'var(--portal-text-muted)' }}>
+                <p className="mt-1 text-[10px] leading-snug break-words [overflow-wrap:anywhere] tabular-nums" style={{ color: 'var(--portal-text-muted)' }}>
                   Awaiting payment: {formatCurrency(weeklyPendingAmount, stats.restaurant.currency)}
                 </p>
               </div>
@@ -2238,15 +2234,15 @@ export default function DashboardPage() {
           </div>
 
           <div
-            className="rounded-2xl border p-5"
+            className="min-w-0 overflow-hidden rounded-2xl border p-5"
             style={{
               borderColor: 'var(--portal-border)',
               background: 'var(--portal-surface)',
             }}
           >
-            <div className="flex items-center gap-3">
+            <div className="flex items-start gap-3 min-w-0">
               <div
-                className="flex h-9 w-9 items-center justify-center rounded-xl"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
                 style={{
                   background: 'var(--portal-accent-soft)',
                   color: 'var(--portal-accent)',
@@ -2255,7 +2251,7 @@ export default function DashboardPage() {
                 <Activity className="h-4 w-4" />
               </div>
 
-              <div>
+              <div className="min-w-0 flex-1">
                 <p
                   className="text-[9px] font-black uppercase tracking-[0.15em]"
                   style={{ color: 'var(--portal-text)' }}
@@ -2263,7 +2259,7 @@ export default function DashboardPage() {
                   Pricing activity
                 </p>
 
-                <p className="text-xl font-black">
+                <p className="mt-1 max-w-full text-[clamp(1.05rem,1.5vw,1.25rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
                   {weeklyHistory.length}
                 </p>
 

@@ -22,11 +22,19 @@ import {
 } from 'lucide-react';
 
 import {
-  getReportsData,
+  formatReportMoney,
   getCurrentRestaurantId,
+  getPeriodLabelText,
+  getReportsDataForPeriod,
+  type ReportDateRange,
   ReportsData,
   ReportMenuItem,
 } from '@/lib/reports/data';
+import {
+  normalizeText,
+  resolveOrderItemToMenuItem,
+} from '@/lib/reports/analytics';
+import { isCancelledOrderStatus } from '@/lib/order-financials';
 
 import { supabase } from '@/lib/supabase';
 import ReportDateRangePicker from '@/components/report-date-range-picker';
@@ -57,21 +65,6 @@ type CategoryPerformanceRow = {
   sold: number;
   revenue: number;
 };
-
-function normalizeItemName(
-  value: string | null | undefined
-) {
-  return String(value ?? '')
-    .trim()
-    .replace(/\s+/g, ' ')
-    .toLowerCase();
-}
-
-function getHistoricalMenuItemName(
-  value: string | null | undefined
-) {
-  return normalizeItemName(value).split(/\s+\+\s+/, 1)[0];
-}
 
 function getPeriodRange(
   period: Period,
@@ -141,46 +134,14 @@ function getPeriodRange(
 function isCompletedOrActiveSale(
   status: string | null | undefined
 ) {
-  const value = String(status ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/[\s-]+/g, '_');
-
-  /*
-   * Only cancelled/rejected/voided orders
-   * are excluded.
-   *
-   * If an order exists in Orders and isn't
-   * cancelled, its items are sales activity.
-   */
-  return ![
-    'cancelled',
-    'canceled',
-    'rejected',
-    'declined',
-    'voided',
-  ].includes(value);
+  return !isCancelledOrderStatus(status);
 }
 
 function formatCurrency(
   value: number,
   currency: string | null | undefined
 ) {
-  try {
-    return new Intl.NumberFormat(
-      'en-US',
-      {
-        style: 'currency',
-        currency:
-          currency || 'USD',
-        maximumFractionDigits: 2,
-      }
-    ).format(value);
-  } catch {
-    return `${currency || 'USD'} ${value.toFixed(
-      2
-    )}`;
-  }
+  return formatReportMoney(value, currency);
 }
 
 function formatDate(
@@ -194,21 +155,6 @@ function formatDate(
       year: 'numeric',
     }
   );
-}
-
-function getPeriodLabel(
-  period: Period
-) {
-  if (period === '7d')
-    return 'Last 7 days';
-
-  if (period === '30d')
-    return 'Last 30 days';
-
-  if (period === '90d')
-    return 'Last 90 days';
-
-  return 'Last 12 months';
 }
 
 function getCategoryName(
@@ -230,7 +176,8 @@ function getCategoryName(
 }
 
 function getPromotionInfo(
-  item: ReportMenuItem
+  item: ReportMenuItem,
+  currency: string | null | undefined,
 ) {
   if (
     !item.discount_enabled
@@ -258,11 +205,11 @@ function getPromotionInfo(
 
   if (
     item.discount_type ===
-    'fixed'
+    'fixed' ||
+    item.discount_type ===
+    'amount'
   ) {
-    return `${value.toFixed(
-      2
-    )} off`;
+    return `${formatReportMoney(value, currency)} off`;
   }
 
   return String(value);
@@ -332,20 +279,21 @@ export default function MenuReportPage() {
     'asc' | 'desc'
   >('desc');
 
-  /*
-   * ==========================================================
-   * PERIOD
-   * ==========================================================
-   */
+  const [loadedRange, setLoadedRange] =
+    useState<ReportDateRange>({});
 
   const {
     start: periodStart,
     end: periodEnd,
-  } = useMemo(
-    () =>
-      getPeriodRange(period, customFrom, customTo),
-    [period, customFrom, customTo]
-  );
+  } = useMemo(() => {
+    if (loadedRange.from && loadedRange.to) {
+      return {
+        start: new Date(loadedRange.from),
+        end: new Date(loadedRange.to),
+      };
+    }
+    return getPeriodRange(period, customFrom, customTo);
+  }, [loadedRange, period, customFrom, customTo]);
 
   /*
    * ==========================================================
@@ -356,6 +304,10 @@ export default function MenuReportPage() {
   const loadReport = async (
     silent = false
   ) => {
+    if (period === 'custom' && (!customFrom || !customTo)) {
+      return;
+    }
+
     try {
       if (silent || data) {
         setRefreshing(true);
@@ -365,23 +317,11 @@ export default function MenuReportPage() {
 
       setError(null);
 
-      /*
-       * Pass the REAL selected period to Supabase.
-       *
-       * This means the database itself returns only
-       * orders whose created_at belongs to the period.
-       */
-
-      const result =
-        await getReportsData({
-          from:
-            periodStart.toISOString(),
-
-          to:
-            periodEnd.toISOString(),
-        });
+      const { data: result, range } =
+        await getReportsDataForPeriod(period, customFrom, customTo);
 
       setData(result);
+      setLoadedRange(range);
     } catch (err) {
       console.error(
         'Menu report loading failed:',
@@ -404,11 +344,11 @@ export default function MenuReportPage() {
    */
 
   useEffect(() => {
-    loadReport();
-  }, [
-    periodStart.getTime(),
-    periodEnd.getTime(),
-  ]);
+    const timer = window.setTimeout(() => {
+      void loadReport();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [period, customFrom, customTo]);
 
   /*
    * ==========================================================
@@ -578,7 +518,7 @@ export default function MenuReportPage() {
       for (const item of
         data.menuItems) {
         const key =
-          normalizeItemName(
+          normalizeText(
             item.name
           );
 
@@ -647,58 +587,12 @@ export default function MenuReportPage() {
           continue;
         }
 
-        let menuItem:
-          | ReportMenuItem
-          | null = null;
-
-        /*
-         * FIRST:
-         * Use the real menu_item_id.
-         */
-        if (
-          orderItem.menu_item_id
-        ) {
-          menuItem =
-            menuItemById.get(
-              orderItem.menu_item_id
-            ) ?? null;
-        }
-
-        /*
-         * SECOND:
-         * Old order_items may have NULL menu_item_id.
-         *
-         * In that case match the actual historical
-         * item name against the CURRENT menu.
-         */
-        if (!menuItem) {
-          const key =
-            getHistoricalMenuItemName(
-              orderItem.item_name
-            );
-
-          const matches =
-            menuItemsByName.get(
-              key
-            ) ??
-            data.menuItems.filter(
-              (item) =>
-                getHistoricalMenuItemName(
-                  item.name
-                ) === key
-            );
-
-          /*
-           * Only map automatically if the name
-           * identifies exactly one current item.
-           */
-          if (
-            matches.length === 1
-          ) {
-            menuItem =
-              matches[0];
-          }
-        }
+        const menuItem = resolveOrderItemToMenuItem(
+          orderItem,
+          data.menuItems,
+          menuItemById,
+          menuItemsByName,
+        );
 
         /*
          * Never invent a menu item.
@@ -808,7 +702,8 @@ export default function MenuReportPage() {
 
               promotion:
                 getPromotionInfo(
-                  item
+                  item,
+                  data.restaurant.currency,
                 ),
 
               /*
@@ -1438,180 +1333,172 @@ export default function MenuReportPage() {
       {/* KPIs */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div
-          className="rounded-2xl border p-5"
+          className="min-w-0 overflow-hidden rounded-2xl border p-5"
           style={{
             background:
               surfaceColor,
             borderColor,
           }}
         >
-          <div className="flex items-start justify-between">
-            <div>
-              <p
-                className="text-[10px] font-black uppercase tracking-[0.16em]"
-                style={{
-                  color: mutedColor,
-                }}
-              >
-                Revenue
-              </p>
-
-              <p
-                className="mt-2 text-2xl font-black"
-                style={{
-                  color: textColor,
-                }}
-              >
-                {formatCurrency(
-                  totalRevenue,
-                  data.restaurant
-                    .currency
-                )}
-              </p>
-            </div>
+          <div className="flex items-start justify-between gap-2">
+            <p
+              className="text-[10px] font-black uppercase tracking-[0.16em]"
+              style={{
+                color: mutedColor,
+              }}
+            >
+              Revenue
+            </p>
 
             <CircleDollarSign
-              className="h-5 w-5"
+              className="h-5 w-5 shrink-0"
               style={{
                 color: accentColor,
               }}
             />
           </div>
+
+          <p
+            className="mt-3 max-w-full text-[clamp(1.05rem,1.55vw,1.4rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums"
+            style={{
+              color: textColor,
+            }}
+          >
+            {formatCurrency(
+              totalRevenue,
+              data.restaurant
+                .currency
+            )}
+          </p>
         </div>
 
         <div
-          className="rounded-2xl border p-5"
+          className="min-w-0 overflow-hidden rounded-2xl border p-5"
           style={{
             background:
               surfaceColor,
             borderColor,
           }}
         >
-          <div className="flex items-start justify-between">
-            <div>
-              <p
-                className="text-[10px] font-black uppercase tracking-[0.16em]"
-                style={{
-                  color: mutedColor,
-                }}
-              >
-                Orders
-              </p>
-
-              <p
-                className="mt-2 text-2xl font-black"
-                style={{
-                  color: textColor,
-                }}
-              >
-                {totalOrders.toLocaleString()}
-              </p>
-            </div>
+          <div className="flex items-start justify-between gap-2">
+            <p
+              className="text-[10px] font-black uppercase tracking-[0.16em]"
+              style={{
+                color: mutedColor,
+              }}
+            >
+              Orders
+            </p>
 
             <ShoppingBag
-              className="h-5 w-5"
+              className="h-5 w-5 shrink-0"
               style={{
                 color:
                   secondaryAccent,
               }}
             />
           </div>
+
+          <p
+            className="mt-3 max-w-full text-[clamp(1.05rem,1.55vw,1.4rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums"
+            style={{
+              color: textColor,
+            }}
+          >
+            {totalOrders.toLocaleString()}
+          </p>
         </div>
 
         <div
-          className="rounded-2xl border p-5"
+          className="min-w-0 overflow-hidden rounded-2xl border p-5"
           style={{
             background:
               surfaceColor,
             borderColor,
           }}
         >
-          <div className="flex items-start justify-between">
-            <div>
-              <p
-                className="text-[10px] font-black uppercase tracking-[0.16em]"
-                style={{
-                  color: mutedColor,
-                }}
-              >
-                Items Sold
-              </p>
-
-              <p
-                className="mt-2 text-2xl font-black"
-                style={{
-                  color: textColor,
-                }}
-              >
-                {totalItemsSold.toLocaleString()}
-              </p>
-            </div>
+          <div className="flex items-start justify-between gap-2">
+            <p
+              className="text-[10px] font-black uppercase tracking-[0.16em]"
+              style={{
+                color: mutedColor,
+              }}
+            >
+              Items Sold
+            </p>
 
             <Package
-              className="h-5 w-5"
+              className="h-5 w-5 shrink-0"
               style={{
                 color: accentColor,
               }}
             />
           </div>
+
+          <p
+            className="mt-3 max-w-full text-[clamp(1.05rem,1.55vw,1.4rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums"
+            style={{
+              color: textColor,
+            }}
+          >
+            {totalItemsSold.toLocaleString()}
+          </p>
         </div>
 
         <div
-          className="rounded-2xl border p-5"
+          className="min-w-0 overflow-hidden rounded-2xl border p-5"
           style={{
             background:
               surfaceColor,
             borderColor,
           }}
         >
-          <div className="flex items-start justify-between">
-            <div>
-              <p
-                className="text-[10px] font-black uppercase tracking-[0.16em]"
-                style={{
-                  color: mutedColor,
-                }}
-              >
-                Avg. Order
-              </p>
-
-              <p
-                className="mt-2 text-2xl font-black"
-                style={{
-                  color: textColor,
-                }}
-              >
-                {formatCurrency(
-                  averageOrderValue,
-                  data.restaurant
-                    .currency
-                )}
-              </p>
-            </div>
+          <div className="flex items-start justify-between gap-2">
+            <p
+              className="text-[10px] font-black uppercase tracking-[0.16em]"
+              style={{
+                color: mutedColor,
+              }}
+            >
+              Avg. Order
+            </p>
 
             <TrendingUp
-              className="h-5 w-5"
+              className="h-5 w-5 shrink-0"
               style={{
                 color:
                   secondaryAccent,
               }}
             />
           </div>
+
+          <p
+            className="mt-3 max-w-full text-[clamp(1.05rem,1.55vw,1.4rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums"
+            style={{
+              color: textColor,
+            }}
+          >
+            {formatCurrency(
+              averageOrderValue,
+              data.restaurant
+                .currency
+            )}
+          </p>
         </div>
       </div>
 
       {/* TOP PERFORMERS */}
       <div className="grid gap-4 lg:grid-cols-2">
         <div
-          className="rounded-2xl border p-5"
+          className="min-w-0 overflow-hidden rounded-2xl border p-5"
           style={{
             background:
               surfaceColor,
             borderColor,
           }}
         >
-          <div className="flex items-center justify-between">
-            <div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
               <p
                 className="text-[10px] font-black uppercase tracking-[0.16em]"
                 style={{
@@ -1632,7 +1519,7 @@ export default function MenuReportPage() {
             </div>
 
             <Flame
-              className="h-5 w-5"
+              className="h-5 w-5 shrink-0"
               style={{
                 color: accentColor,
               }}
@@ -1640,7 +1527,7 @@ export default function MenuReportPage() {
           </div>
 
           {topItem ? (
-            <div className="mt-5 flex items-center gap-4">
+            <div className="mt-5 flex flex-wrap items-center gap-4 min-w-0">
               <div
                 className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-sm font-black text-white"
                 style={{
@@ -1674,7 +1561,7 @@ export default function MenuReportPage() {
               </div>
 
               <p
-                className="font-black"
+                className="min-w-0 max-w-full ml-auto text-right font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums"
                 style={{
                   color: textColor,
                 }}
@@ -1699,15 +1586,15 @@ export default function MenuReportPage() {
         </div>
 
         <div
-          className="rounded-2xl border p-5"
+          className="min-w-0 overflow-hidden rounded-2xl border p-5"
           style={{
             background:
               surfaceColor,
             borderColor,
           }}
         >
-          <div className="flex items-center justify-between">
-            <div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
               <p
                 className="text-[10px] font-black uppercase tracking-[0.16em]"
                 style={{
@@ -1728,7 +1615,7 @@ export default function MenuReportPage() {
             </div>
 
             <UtensilsCrossed
-              className="h-5 w-5"
+              className="h-5 w-5 shrink-0"
               style={{
                 color:
                   secondaryAccent,
@@ -1737,9 +1624,9 @@ export default function MenuReportPage() {
           </div>
 
           {topCategory ? (
-            <div className="mt-5 flex items-center gap-4">
+            <div className="mt-5 flex flex-wrap items-center gap-4 min-w-0">
               <div
-                className="flex h-12 w-12 items-center justify-center rounded-2xl"
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl"
                 style={{
                   background: `${secondaryAccent}12`,
                   color:
@@ -1771,7 +1658,7 @@ export default function MenuReportPage() {
               </div>
 
               <p
-                className="font-black"
+                className="min-w-0 max-w-full ml-auto text-right font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums"
                 style={{
                   color: textColor,
                 }}
@@ -2501,8 +2388,10 @@ export default function MenuReportPage() {
                 color: textColor,
               }}
             >
-              {getPeriodLabel(
-                period
+              {getPeriodLabelText(
+                period,
+                customFrom,
+                customTo,
               )}
             </p>
 

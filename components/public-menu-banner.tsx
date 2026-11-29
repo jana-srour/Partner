@@ -4,22 +4,16 @@ import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
 import type { MenuBannerConfig } from '@/lib/menu-banners';
-import type { PublicMenuDesign } from '@/lib/public-menu-design';
+import {
+  ensureReadableTextColor,
+  getContrastTextColor,
+  type PublicMenuDesign,
+} from '@/lib/public-menu-design';
 
 interface PublicMenuBannerProps {
   config: MenuBannerConfig;
   design: PublicMenuDesign;
   onSelectCategory?: (categoryId: string) => void;
-}
-
-function getContrastText(hex: string) {
-  const clean = hex.replace('#', '').trim();
-  if (clean.length !== 6) return '#FFFFFF';
-  const r = parseInt(clean.substring(0, 2), 16);
-  const g = parseInt(clean.substring(2, 4), 16);
-  const b = parseInt(clean.substring(4, 6), 16);
-  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return luminance > 0.58 ? '#171A24' : '#FFFFFF';
 }
 
 const slideVariants = {
@@ -73,9 +67,12 @@ export function PublicMenuBanner({
   const activeSlide = activeSlides[safeIndex];
   const hasValidImage = Boolean(activeSlide.imageUrl && !brokenImageIds[activeSlide.id]);
 
-  const heroContrast = getContrastText(design.hero_bg_color);
-  const accentContrast =
-    design.button_text_color || getContrastText(design.accent_color);
+  const heroContrast = getContrastTextColor(design.hero_bg_color);
+  const accentContrast = ensureReadableTextColor(
+    design.button_text_color,
+    design.accent_color,
+    3.0
+  );
   const headingFont =
     design.font_pairing === 'serif-editorial'
       ? 'var(--font-display-serif), Georgia, serif'

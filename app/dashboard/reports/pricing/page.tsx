@@ -19,7 +19,11 @@ import {
 
 import { supabase } from '@/lib/supabase';
 import {
+  formatReportMoney,
   getCurrentRestaurantId,
+  getCustomDateRange,
+  getPeriodLabelText,
+  getReportPeriodRange,
   getReportsData,
   type ReportCategory,
   type ReportMenuItem,
@@ -32,7 +36,9 @@ type Period = '7d' | '30d' | '90d' | '12m' | 'custom';
 
 type PricingChange = {
   id: string;
+  itemId: string | null;
   itemName: string;
+  categoryId: string | null;
   categoryName: string;
   oldPrice: number | null;
   newPrice: number | null;
@@ -59,79 +65,36 @@ const PERIODS: { key: Period; label: string }[] = [
   { key: '12m', label: '12 Months' },
 ];
 
-function normalizeCurrencyCode(currency: string | null | undefined): string {
-  const value = String(currency || '').trim().toUpperCase();
-
-  const symbolMap: Record<string, string> = {
-    '$': 'USD',
-    'US$': 'USD',
-    'USD': 'USD',
-    '€': 'EUR',
-    'EUR': 'EUR',
-    '£': 'GBP',
-    'GBP': 'GBP',
-    'LBP': 'LBP',
-    'ل.ل': 'LBP',
-    'ل.ل.': 'LBP',
-    'AED': 'AED',
-    'SAR': 'SAR',
-    'QAR': 'QAR',
-    'KWD': 'KWD',
-    'BHD': 'BHD',
-    'JOD': 'JOD',
-    'EGP': 'EGP',
-  };
-
-  return symbolMap[value] || 'USD';
-}
-
 function formatMoney(
   value: number | null | undefined,
   currency: string | null | undefined,
 ) {
-  const amount = Number(value || 0);
-  const currencyCode = normalizeCurrencyCode(currency);
-
-  try {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: currencyCode,
-      maximumFractionDigits: 2,
-    }).format(amount);
-  } catch {
-    return `${currency || '$'} ${amount.toFixed(2)}`;
-  }
+  return formatReportMoney(value, currency);
 }
 
-function getPeriodRange(period: Period, customFrom?: string, customTo?: string) {
-  const to = new Date();
-  const from = new Date(to);
+function getPeriodRange(
+  period: Period,
+  customFrom?: string,
+  customTo?: string,
+  dayStart = '00:00',
+) {
   if (period === 'custom' && customFrom && customTo) {
-    const customEnd = new Date(`${customTo}T00:00:00`);
-    customEnd.setDate(customEnd.getDate() + 1);
+    const custom = getCustomDateRange(customFrom, customTo);
     return {
-      from: new Date(`${customFrom}T00:00:00`),
-      to: customEnd,
+      from: new Date(custom.from!),
+      to: new Date(custom.to!),
     };
   }
 
-  if (period === '7d') {
-    from.setDate(from.getDate() - 7);
-  }
-
-  if (period === '30d') {
-    from.setDate(from.getDate() - 30);
-  }
-
-  if (period === '90d') {
-    from.setDate(from.getDate() - 90);
-  }
-
-  if (period === '12m') {
-    from.setFullYear(from.getFullYear() - 1);
-  }
-
-  return { from, to };
+  const resolved = getReportPeriodRange(
+    period === 'custom' ? '30d' : period,
+    new Date(),
+    dayStart,
+  );
+  return {
+    from: new Date(resolved.from!),
+    to: new Date(resolved.to!),
+  };
 }
 
 function normalizeName(value: string | null | undefined) {
@@ -182,20 +145,6 @@ function getChangePercentage(
   }
 
   return ((newValue - oldValue) / Math.abs(oldValue)) * 100;
-}
-
-function escapeCsv(value: unknown) {
-  const text = String(value ?? '');
-
-  if (
-    text.includes(',') ||
-    text.includes('"') ||
-    text.includes('\n')
-  ) {
-    return `"${text.replace(/"/g, '""')}"`;
-  }
-
-  return text;
 }
 
 export default function PricingReportPage() {
@@ -249,7 +198,10 @@ export default function PricingReportPage() {
   );
 
   useEffect(() => {
-    loadReport();
+    const timer = window.setTimeout(() => {
+      void loadReport();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [loadReport]);
 
   /*
@@ -322,8 +274,14 @@ export default function PricingReportPage() {
   }, [loadReport]);
 
   const range = useMemo(
-    () => getPeriodRange(period, customFrom, customTo),
-    [period, customFrom, customTo],
+    () =>
+      getPeriodRange(
+        period,
+        customFrom,
+        customTo,
+        data?.restaurant.restaurant_day_start || '00:00',
+      ),
+    [period, customFrom, customTo, data?.restaurant.restaurant_day_start],
   );
 
   /*
@@ -447,10 +405,12 @@ export default function PricingReportPage() {
 
       return {
         id: record.id || `${record.created_at}-${index}`,
+        itemId: item?.id ?? record.menu_item_id ?? null,
         itemName:
           item?.name ||
           record.item_name ||
           'Unknown menu item',
+        categoryId: item?.category_id ?? null,
         categoryName,
         oldPrice:
           record.old_price == null
@@ -496,15 +456,9 @@ export default function PricingReportPage() {
       );
 
     const uniqueItems = new Set(
-      pricingChanges.map((change) => {
-        const item = resolveMenuItem({
-          menu_item_id: null,
-          item_name: change.itemName,
-          created_at: change.createdAt,
-        });
-
-        return item?.id || normalizeName(change.itemName);
-      }),
+      pricingChanges.map(
+        (change) => change.itemId || normalizeName(change.itemName),
+      ),
     );
 
     const averageAdjustment =
@@ -542,7 +496,6 @@ export default function PricingReportPage() {
   }, [
     pricingChanges,
     data?.menuItems,
-    resolveMenuItem,
   ]);
 
   /*
@@ -563,14 +516,7 @@ export default function PricingReportPage() {
     >();
 
     for (const change of pricingChanges) {
-      const item = resolveMenuItem({
-        menu_item_id: null,
-        item_name: change.itemName,
-        created_at: change.createdAt,
-      });
-
-      const categoryId =
-        item?.category_id || 'uncategorized';
+      const categoryId = change.categoryId || 'uncategorized';
 
       const current = historyByCategory.get(
         categoryId,
@@ -678,7 +624,6 @@ export default function PricingReportPage() {
   }, [
     data,
     pricingChanges,
-    resolveMenuItem,
   ]);
 
   const largestIncrease = useMemo(() => {
@@ -757,69 +702,6 @@ export default function PricingReportPage() {
   ]);
 
   /* Exporting is centralized in the Export Center. */
-  const exportCsv = useCallback(() => {
-    if (pricingChanges.length === 0) {
-      return;
-    }
-
-    const rows = [
-      [
-        'Date',
-        'Item',
-        'Category',
-        'Old Price',
-        'New Price',
-        'Change %',
-        'Direction',
-        'Summary',
-      ],
-      ...pricingChanges.map((change) => [
-        new Date(change.createdAt).toISOString(),
-        change.itemName,
-        change.categoryName,
-        change.oldPrice ?? '',
-        change.newPrice ?? '',
-        change.percentage == null
-          ? ''
-          : change.percentage.toFixed(2),
-        change.direction,
-        change.summary,
-      ]),
-    ];
-
-    const csv = rows
-      .map((row) =>
-        row
-          .map(escapeCsv)
-          .join(','),
-      )
-      .join('\n');
-
-    const blob = new Blob(
-      [csv],
-      {
-        type: 'text/csv;charset=utf-8;',
-      },
-    );
-
-    const url =
-      URL.createObjectURL(blob);
-
-    const anchor =
-      document.createElement('a');
-
-    anchor.href = url;
-    anchor.download = `partner-pricing-report-${period}.csv`;
-
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-
-    URL.revokeObjectURL(url);
-  }, [
-    pricingChanges,
-    period,
-  ]);
 
   const currency =
     data?.restaurant.currency || '$';
@@ -1099,7 +981,7 @@ export default function PricingReportPage() {
             }
             label="Price Changes"
             value={stats.totalChanges}
-            description={`Recorded in ${PERIODS.find((p) => p.key === period)?.label}`}
+            description={`Recorded in ${getPeriodLabelText(period, customFrom, customTo)}`}
           />
 
           <KpiCard
@@ -1740,7 +1622,7 @@ function KpiCard({
 
   return (
     <div
-      className="rounded-3xl border p-5"
+      className="min-w-0 overflow-hidden rounded-3xl border p-5"
       style={{
         borderColor:
           'var(--portal-border)',
@@ -1749,7 +1631,7 @@ function KpiCard({
       }}
     >
       <div
-        className="mb-4 flex h-9 w-9 items-center justify-center rounded-xl"
+        className="mb-4 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
         style={{
           background:
             accent === 'up'
@@ -1773,7 +1655,7 @@ function KpiCard({
         {label}
       </div>
 
-      <div className="mt-1 text-2xl font-black tracking-tight">
+      <div className="mt-1 max-w-full text-[clamp(1.05rem,1.55vw,1.4rem)] font-black leading-tight tracking-tight break-words [overflow-wrap:anywhere] tabular-nums">
         {value}
       </div>
 
@@ -1803,7 +1685,7 @@ function MetricPanel({
 }) {
   return (
     <div
-      className="rounded-3xl border p-5"
+      className="min-w-0 overflow-hidden rounded-3xl border p-5"
       style={{
         borderColor:
           'var(--portal-border)',
@@ -1812,7 +1694,7 @@ function MetricPanel({
       }}
     >
       <div className="flex items-start justify-between gap-4">
-        <div>
+        <div className="min-w-0 flex-1">
           <div
             className="text-[9px] font-black uppercase tracking-[0.15em]"
             style={{
@@ -1823,7 +1705,7 @@ function MetricPanel({
             {title}
           </div>
 
-          <div className="mt-2 text-xl font-black">
+          <div className="mt-2 max-w-full text-[clamp(1.05rem,1.5vw,1.25rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
             {value}
           </div>
 

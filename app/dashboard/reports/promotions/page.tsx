@@ -15,11 +15,13 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
+  formatReportMoney,
   getCurrentRestaurantId,
-  getReportsData,
-  type ReportDiscount,
+  getPeriodLabelText,
+  getReportsDataForPeriod,
   type ReportsData,
 } from '@/lib/reports/data';
+import { computePromotionsAnalytics } from '@/lib/reports/analytics';
 
 import { supabase } from '@/lib/supabase';
 import ReportDateRangePicker from '@/components/report-date-range-picker';
@@ -42,212 +44,17 @@ type PromotionRow = {
   revenue: number;
 };
 
-function normalizeCurrencyCode(
-  currency: string | null | undefined,
-): string {
-  const value = String(currency || '').trim().toUpperCase();
-
-  const symbolMap: Record<string, string> = {
-    '$': 'USD',
-    'US$': 'USD',
-    'USD': 'USD',
-
-    '€': 'EUR',
-    'EUR': 'EUR',
-
-    '£': 'GBP',
-    'GBP': 'GBP',
-
-    'LBP': 'LBP',
-    'ل.ل': 'LBP',
-    'ل.ل.': 'LBP',
-
-    'AED': 'AED',
-    'SAR': 'SAR',
-    'QAR': 'QAR',
-    'KWD': 'KWD',
-    'BHD': 'BHD',
-    'JOD': 'JOD',
-    'EGP': 'EGP',
-  };
-
-  return symbolMap[value] || 'USD';
-}
-
 function formatMoney(
   value: number | null | undefined,
   currency: string | null | undefined,
 ) {
-  const amount = Number(value || 0);
-  const currencyCode = normalizeCurrencyCode(currency);
-
-  try {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: currencyCode,
-      maximumFractionDigits: 2,
-    }).format(amount);
-  } catch {
-    return `${currency || '$'} ${amount.toFixed(2)}`;
-  }
+  return formatReportMoney(value, currency);
 }
 
 function formatNumber(value: number) {
   return new Intl.NumberFormat('en-US', {
     maximumFractionDigits: 1,
   }).format(value);
-}
-
-function getPeriodRange(period: Period, customFrom?: string, customTo?: string) {
-  const now = new Date();
-  const end = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate() + 1,
-  );
-  const start = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-  );
-  if (period === 'custom' && customFrom && customTo) {
-    const customEnd = new Date(`${customTo}T00:00:00`);
-    customEnd.setDate(customEnd.getDate() + 1);
-    return {
-      from: new Date(`${customFrom}T00:00:00`),
-      to: customEnd,
-    };
-  }
-
-  if (period === '7d') {
-    start.setDate(start.getDate() - 6);
-  } else if (period === '30d') {
-    start.setDate(start.getDate() - 29);
-  } else if (period === '90d') {
-    start.setDate(start.getDate() - 89);
-  } else {
-    start.setDate(1);
-    start.setMonth(start.getMonth() - 11);
-  }
-
-  return {
-    from: start,
-    to: end,
-  };
-}
-
-function promotionMatchesOrderItem(
-  promotion: ReportDiscount,
-  item: {
-    menu_item_id: string | null;
-  },
-  menuItemCategoryId: string | null,
-) {
-  if (promotion.menu_item_id) {
-    return promotion.menu_item_id === item.menu_item_id;
-  }
-
-  if (promotion.category_id) {
-    return promotion.category_id === menuItemCategoryId;
-  }
-
-  /*
-   * A restaurant-wide promotion applies to all menu items.
-   */
-  return true;
-}
-
-function normalizeItemName(value: string | null | undefined) {
-  return String(value || '')
-    .trim()
-    .replace(/\s+/g, ' ')
-    .toLowerCase();
-}
-
-function getHistoricalMenuItemName(value: string | null | undefined) {
-  return normalizeItemName(value).split(/\s+\+\s+/, 1)[0];
-}
-
-function promotionIsValidAt(
-  promotion: ReportDiscount,
-  orderCreatedAt: string,
-) {
-  const timestamp = new Date(orderCreatedAt).getTime();
-
-  if (Number.isNaN(timestamp)) {
-    return false;
-  }
-
-  if (promotion.start_at) {
-    const start = new Date(promotion.start_at).getTime();
-
-    if (!Number.isNaN(start) && timestamp < start) {
-      return false;
-    }
-  }
-
-  if (promotion.end_at) {
-    const end = new Date(promotion.end_at).getTime();
-
-    if (!Number.isNaN(end) && timestamp >= end) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-function calculatePromotionDiscount(
-  promotion: ReportDiscount,
-  unitPrice: number,
-  quantity: number,
-) {
-  const subtotal = Math.max(unitPrice, 0) * Math.max(quantity, 0);
-
-  if (promotion.discount_type === 'percentage') {
-    return subtotal * (Math.max(promotion.discount_value || 0, 0) / 100);
-  }
-
-  if (
-    promotion.discount_type === 'fixed' ||
-    promotion.discount_type === 'amount'
-  ) {
-    return Math.min(
-      subtotal,
-      Math.max(promotion.discount_value || 0, 0) * Math.max(quantity, 0),
-    );
-  }
-
-  return 0;
-}
-
-function getPromotionTypeLabel(
-  promotion: ReportDiscount,
-) {
-  if (promotion.discount_type === 'percentage') {
-    return `${promotion.discount_value}% off`;
-  }
-
-  if (
-    promotion.discount_type === 'fixed' ||
-    promotion.discount_type === 'amount'
-  ) {
-    return `${promotion.discount_value} off`;
-  }
-
-  return promotion.discount_type || 'Promotion';
-}
-
-function isCompletedStatus(status: string) {
-  const normalized = String(status || '').toLowerCase();
-
-  return [
-    'completed',
-    'complete',
-    'delivered',
-    'done',
-    'closed',
-  ].includes(normalized);
 }
 
 export default function PromotionsReportPage() {
@@ -260,16 +67,19 @@ export default function PromotionsReportPage() {
   const [currentTimestamp] = useState(() => Date.now());
 
   const loadReport = useCallback(async () => {
+    if (period === 'custom' && (!customFrom || !customTo)) {
+      return;
+    }
+
     try {
       setLoading(true);
       setError(null);
 
-      const range = getPeriodRange(period, customFrom, customTo);
-
-      const result = await getReportsData({
-        from: range.from.toISOString(),
-        to: range.to.toISOString(),
-      });
+      const { data: result } = await getReportsDataForPeriod(
+        period,
+        customFrom,
+        customTo,
+      );
 
       setData(result);
     } catch (err) {
@@ -384,6 +194,7 @@ export default function PromotionsReportPage() {
   const calculated = useMemo(() => {
     if (!data) {
       return {
+        trackedOrders: 0,
         promotions: [] as PromotionRow[],
         activePromotions: 0,
         promotionOrders: 0,
@@ -407,301 +218,33 @@ export default function PromotionsReportPage() {
       };
     }
 
-    const categoryMap = new Map(
-      data.categories.map((category) => [
-        category.id,
-        category,
-      ]),
-    );
-
-    const menuItemMap = new Map(
-      data.menuItems.map((item) => [
-        item.id,
-        item,
-      ]),
-    );
-
-    const promotions = new Map<string, PromotionRow>();
-
-    for (const promotion of data.discounts) {
-      promotions.set(promotion.id, {
-        id: promotion.id,
-        name: promotion.name,
-        type: getPromotionTypeLabel(promotion),
-        usage: 0,
-        discount: 0,
-        revenue: 0,
-      });
-    }
-
-    const promotedOrderIds = new Set<string>();
-
-    /*
-     * Promotion attribution:
-     *
-     * We use the actual promotion configuration, order timestamp,
-     * menu_item_id and category_id.
-     *
-     * We do NOT invent promotion IDs inside order_items because the
-     * current order_items schema does not contain one.
-     */
-    for (const order of data.orders) {
-      const orderItems = data.orderItems.filter(
-        (item) => item.order_id === order.id,
-      );
-
-      if (orderItems.length === 0) {
-        continue;
-      }
-
-      let orderUsedPromotion = false;
-
-      for (const item of orderItems) {
-        const menuItem = item.menu_item_id
-          ? menuItemMap.get(item.menu_item_id)
-          : (() => {
-              const historicalName = getHistoricalMenuItemName(
-                item.item_name,
-              );
-              const matches = data.menuItems.filter(
-                (candidate) =>
-                  normalizeItemName(candidate.name) ===
-                  historicalName,
-              );
-
-              return matches.length === 1
-                ? matches[0]
-                : null;
-            })();
-
-        const categoryId = menuItem?.category_id ?? null;
-
-        const matchingPromotions = data.discounts.filter(
-          (promotion) =>
-            promotionIsValidAt(
-              promotion,
-              order.created_at,
-            ) &&
-            promotionMatchesOrderItem(
-              promotion,
-              item,
-              categoryId,
-            ),
-        );
-
-        /*
-         * If several promotions overlap, attributing the same item to
-         * every promotion would inflate the report.
-         *
-         * We therefore use the most specific applicable promotion:
-         *
-         * 1. menu-item promotion
-         * 2. category promotion
-         * 3. restaurant-wide promotion
-         *
-         * If there are multiple promotions at the same specificity,
-         * use the newest one.
-         */
-        const sortedPromotions = matchingPromotions.sort(
-          (a, b) => {
-            const specificity = (promotion: ReportDiscount) => {
-              if (promotion.menu_item_id) return 3;
-              if (promotion.category_id) return 2;
-              return 1;
-            };
-
-            const specificityDifference =
-              specificity(b) - specificity(a);
-
-            if (specificityDifference !== 0) {
-              return specificityDifference;
-            }
-
-            return (
-              new Date(b.created_at).getTime() -
-              new Date(a.created_at).getTime()
-            );
-          },
-        );
-
-        const promotion = sortedPromotions[0];
-
-        if (!promotion) {
-          continue;
-        }
-
-        const row = promotions.get(promotion.id);
-
-        if (!row) {
-          continue;
-        }
-
-        const quantity = Math.max(Number(item.quantity || 0), 0);
-        const unitPrice = Math.max(Number(item.unit_price || 0), 0);
-
-        const grossItemRevenue = unitPrice * quantity;
-
-        const menuPrice = menuItem
-          ? Math.max(Number(menuItem.price || 0), 0)
-          : unitPrice;
-        const configuredDiscount = calculatePromotionDiscount(
-          promotion,
-          menuPrice,
-          quantity,
-        );
-        const observedDiscount =
-          menuItem && menuPrice > unitPrice
-            ? (menuPrice - unitPrice) * quantity
-            : 0;
-        const discountAmount = Math.min(
-          menuPrice * quantity,
-          Math.max(configuredDiscount, observedDiscount),
-        );
-
-        row.usage += 1;
-        row.discount += discountAmount;
-        row.revenue += Math.max(
-          grossItemRevenue - discountAmount,
-          0,
-        );
-
-        orderUsedPromotion = true;
-      }
-
-      if (orderUsedPromotion) {
-        promotedOrderIds.add(order.id);
-      }
-    }
-
-    const promotionRows = Array.from(promotions.values()).sort(
-      (a, b) => {
-        if (b.revenue !== a.revenue) {
-          return b.revenue - a.revenue;
-        }
-
-        return b.usage - a.usage;
-      },
-    );
-
-    /*
-     * "Active promotions" is based on the current moment, not merely
-     * whether the DB row has is_active=true.
-     */
-    const activePromotions = data.discounts.filter(
-      (promotion) => {
-        if (!promotion.is_active) {
-          return false;
-        }
-
-        if (
-          promotion.start_at &&
-          new Date(promotion.start_at).getTime() > currentTimestamp
-        ) {
-          return false;
-        }
-
-        if (
-          promotion.end_at &&
-          new Date(promotion.end_at).getTime() <= currentTimestamp
-        ) {
-          return false;
-        }
-
-        return true;
-      },
-    ).length;
-
-    const promotionOrders = promotedOrderIds.size;
-
-    const discountGiven = promotionRows.reduce(
-      (sum, promotion) => sum + promotion.discount,
-      0,
-    );
-
-    const promotedRevenue = promotionRows.reduce(
-      (sum, promotion) => sum + promotion.revenue,
-      0,
-    );
-
-    const averageDiscount =
-      promotionOrders > 0
-        ? discountGiven / promotionOrders
-        : 0;
-
-    const promotionUsage =
-      data.orders.length > 0
-        ? (promotionOrders / data.orders.length) * 100
-        : 0;
-
-    /*
-     * Build weekday usage trend from actual promoted orders.
-     */
-    const weekdayValues = new Map<number, number>();
-
-    for (const order of data.orders) {
-      if (!promotedOrderIds.has(order.id)) {
-        continue;
-      }
-
-      const date = new Date(order.created_at);
-      const day = date.getDay();
-
-      weekdayValues.set(
-        day,
-        (weekdayValues.get(day) || 0) + 1,
-      );
-    }
-
-    const trend = [
-      { label: 'Mon', value: weekdayValues.get(1) || 0 },
-      { label: 'Tue', value: weekdayValues.get(2) || 0 },
-      { label: 'Wed', value: weekdayValues.get(3) || 0 },
-      { label: 'Thu', value: weekdayValues.get(4) || 0 },
-      { label: 'Fri', value: weekdayValues.get(5) || 0 },
-      { label: 'Sat', value: weekdayValues.get(6) || 0 },
-      { label: 'Sun', value: weekdayValues.get(0) || 0 },
-    ];
-
-    const bestPromotion =
-      promotionRows.length > 0
-        ? [...promotionRows].sort(
-            (a, b) => b.revenue - a.revenue,
-          )[0]
-        : null;
-
-    const mostUsed =
-      promotionRows.length > 0
-        ? [...promotionRows].sort(
-            (a, b) => b.usage - a.usage,
-          )[0]
-        : null;
-
-    const largestDiscount =
-      promotionRows.length > 0
-        ? [...promotionRows].sort(
-            (a, b) => b.discount - a.discount,
-          )[0]
-        : null;
-
-    /*
-     * Keep categoryMap referenced so this calculation layer remains
-     * compatible with category-scoped promotions and future UI.
-     */
-    void categoryMap;
+    const analytics = computePromotionsAnalytics(data, currentTimestamp);
+    const promotionUsagePct = analytics.promotionUsageRate * 100;
 
     return {
-      promotions: promotionRows,
-      activePromotions,
-      promotionOrders,
-      discountGiven,
-      promotionUsage,
-      promotedRevenue,
-      averageDiscount,
-      promotionShare: promotionUsage,
-      trend,
-      bestPromotion,
-      mostUsed,
-      largestDiscount,
+      trackedOrders: analytics.trackedOrders,
+      promotions: analytics.promotions.map((p) => ({
+        id: p.id,
+        name: p.name,
+        type:
+          p.discountTypeRaw === 'fixed' || p.discountTypeRaw === 'amount'
+            ? `${formatMoney(p.discountValueRaw, data.restaurant.currency)} off`
+            : p.type,
+        usage: p.usage,
+        discount: p.discount,
+        revenue: p.revenue,
+      })),
+      activePromotions: analytics.activePromotions,
+      promotionOrders: analytics.promotionOrders,
+      discountGiven: analytics.discountGiven,
+      promotionUsage: promotionUsagePct,
+      promotedRevenue: analytics.promotedRevenue,
+      averageDiscount: analytics.averageDiscount,
+      promotionShare: promotionUsagePct,
+      trend: analytics.trend.map((t) => ({ label: t.label, value: t.orders })),
+      bestPromotion: analytics.bestPromotion,
+      mostUsed: analytics.mostUsed,
+      largestDiscount: analytics.largestDiscount,
     };
   }, [currentTimestamp, data]);
 
@@ -710,14 +253,7 @@ export default function PromotionsReportPage() {
     1,
   );
 
-  const periodLabel =
-    period === '7d'
-      ? 'Last 7 days'
-      : period === '30d'
-        ? 'Last 30 days'
-        : period === '90d'
-          ? 'Last 90 days'
-          : 'Last 12 months';
+  const periodLabel = getPeriodLabelText(period, customFrom, customTo);
 
   if (loading && !data) {
     return (
@@ -1479,7 +1015,7 @@ export default function PromotionsReportPage() {
             icon={Percent}
             title="Conversion impact"
             value={`${calculated.promotionShare.toFixed(1)}%`}
-            description={`${formatNumber(calculated.promotionOrders)} of ${formatNumber(data?.orders.length || 0)} orders used a promotion.`}
+            description={`${formatNumber(calculated.promotionOrders)} of ${formatNumber(calculated.trackedOrders)} non-cancelled orders used a promotion.`}
             positive
           />
         </section>
@@ -1596,15 +1132,15 @@ function KpiCard({
 }) {
   return (
     <div
-      className="rounded-2xl border p-5"
+      className="min-w-0 overflow-hidden rounded-2xl border p-5"
       style={{
         background: 'var(--portal-surface)',
         borderColor: 'var(--portal-border)',
       }}
     >
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <span
-          className="text-[10px] font-black uppercase tracking-[0.16em]"
+          className="min-w-0 text-[10px] font-black uppercase tracking-[0.16em]"
           style={{
             color: 'var(--portal-text-muted)',
           }}
@@ -1613,7 +1149,7 @@ function KpiCard({
         </span>
 
         <div
-          className="flex h-8 w-8 items-center justify-center rounded-lg"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
           style={{
             background: 'var(--portal-accent-soft)',
             color: 'var(--portal-accent)',
@@ -1624,7 +1160,7 @@ function KpiCard({
       </div>
 
       <div
-        className="mt-4 text-2xl font-black"
+        className="mt-4 max-w-full text-[clamp(1.05rem,1.55vw,1.4rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums"
         style={{
           color: 'var(--portal-text)',
         }}
@@ -1655,14 +1191,14 @@ function ImpactRow({
 }) {
   return (
     <div
-      className="rounded-xl border p-4"
+      className="min-w-0 overflow-hidden rounded-xl border p-4"
       style={{
         borderColor: 'var(--portal-border)',
         background: 'var(--portal-background)',
       }}
     >
-      <div className="flex items-center justify-between gap-4">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-3 min-w-0">
+        <div className="min-w-0 flex-1">
           <div
             className="text-xs font-bold"
             style={{
@@ -1683,7 +1219,7 @@ function ImpactRow({
         </div>
 
         <div
-          className="text-sm font-black"
+          className="min-w-0 max-w-full ml-auto text-right text-sm font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums"
           style={{
             color: 'var(--portal-text)',
           }}
@@ -1710,15 +1246,15 @@ function InsightCard({
 }) {
   return (
     <div
-      className="rounded-2xl border p-5"
+      className="min-w-0 overflow-hidden rounded-2xl border p-5"
       style={{
         background: 'var(--portal-surface)',
         borderColor: 'var(--portal-border)',
       }}
     >
-      <div className="flex items-start justify-between">
+      <div className="flex items-start justify-between gap-2">
         <div
-          className="flex h-10 w-10 items-center justify-center rounded-xl"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
           style={{
             background: 'var(--portal-accent-soft)',
             color: 'var(--portal-accent)',
@@ -1729,14 +1265,14 @@ function InsightCard({
 
         {positive ? (
           <ArrowUpRight
-            className="h-4 w-4"
+            className="h-4 w-4 shrink-0"
             style={{
               color: 'var(--portal-accent)',
             }}
           />
         ) : (
           <ArrowDownRight
-            className="h-4 w-4"
+            className="h-4 w-4 shrink-0"
             style={{
               color: 'var(--portal-text-muted)',
             }}
@@ -1745,7 +1281,7 @@ function InsightCard({
       </div>
 
       <div
-        className="mt-5 line-clamp-2 text-[10px] font-black uppercase tracking-[0.15em]"
+        className="mt-5 text-[10px] font-black uppercase tracking-[0.15em]"
         style={{
           color: 'var(--portal-text-muted)',
         }}
@@ -1754,7 +1290,7 @@ function InsightCard({
       </div>
 
       <div
-        className="mt-2 line-clamp-2 text-xl font-black"
+        className="mt-2 max-w-full text-[clamp(1.05rem,1.5vw,1.25rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums"
         style={{
           color: 'var(--portal-text)',
         }}

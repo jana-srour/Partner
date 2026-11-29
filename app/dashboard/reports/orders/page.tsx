@@ -18,9 +18,18 @@ import {
 } from 'lucide-react';
 
 import {
+  formatReportMoney,
+  getCustomDateRange,
+  getPeriodLabelText,
+  getReportPeriodRange,
   getReportsData,
   type ReportOrder,
 } from '@/lib/reports/data';
+import {
+  getOrderStage,
+  getOrderStageLabel,
+  type OrderStage,
+} from '@/lib/reports/analytics';
 import ReportDateRangePicker from '@/components/report-date-range-picker';
 
 type Period =
@@ -37,14 +46,6 @@ type ChartPoint = {
   end: Date;
 };
 
-type OrderStage =
-  | 'new'
-  | 'preparing'
-  | 'ready'
-  | 'delivered'
-  | 'cancelled'
-  | 'other';
-
 const periods: Period[] = [
   '7 days',
   '30 days',
@@ -52,68 +53,25 @@ const periods: Period[] = [
   '12 months',
 ];
 
-function normalizeStatus(status: string) {
-  return status.trim().toLowerCase();
-}
-
-/**
- * Maps database statuses to the actual stages used by
- * Order Management.
- *
- * Order Management:
- * New → Preparing → Ready → Delivered
- */
-function getOrderStage(status: string): OrderStage {
-  const normalized = normalizeStatus(status);
-
-  switch (normalized) {
-    case 'new':
-      return 'new';
-
-    case 'preparing':
-    case 'processing':
-    case 'in progress':
-    case 'in_progress':
-      return 'preparing';
-
-    case 'ready':
-    case 'ready for pickup':
-    case 'ready_for_pickup':
-      return 'ready';
-
-    case 'delivered':
-    case 'completed':
-    case 'complete':
-      return 'delivered';
-
-    case 'cancelled':
-    case 'canceled':
-    case 'rejected':
-    case 'declined':
-    case 'voided':
-      return 'cancelled';
-
+function toReportPeriodKey(
+  period: Period,
+): '7d' | '30d' | '90d' | '12m' | 'custom' {
+  switch (period) {
+    case '7 days':
+      return '7d';
+    case '30 days':
+      return '30d';
+    case '90 days':
+      return '90d';
+    case '12 months':
+      return '12m';
     default:
-      return 'other';
+      return 'custom';
   }
 }
 
 function isCompleted(order: ReportOrder) {
   return getOrderStage(order.status) === 'delivered';
-}
-
-function isCancelled(order: ReportOrder) {
-  return getOrderStage(order.status) === 'cancelled';
-}
-
-function isPending(order: ReportOrder) {
-  const stage = getOrderStage(order.status);
-
-  return (
-    stage === 'new' ||
-    stage === 'preparing' ||
-    stage === 'ready'
-  );
 }
 
 /**
@@ -136,63 +94,14 @@ function formatOrderNumber(order: ReportOrder) {
 }
 
 function getStageLabel(stage: OrderStage) {
-  switch (stage) {
-    case 'new':
-      return 'New';
-
-    case 'preparing':
-      return 'Preparing';
-
-    case 'ready':
-      return 'Ready';
-
-    case 'delivered':
-      return 'Delivered';
-
-    case 'cancelled':
-      return 'Cancelled';
-
-    default:
-      return 'Other';
-  }
+  return getOrderStageLabel(stage);
 }
 
-function getPeriodDays(period: Period) {
-  switch (period) {
-    case '7 days':
-      return 7;
-
-    case '30 days':
-      return 30;
-
-    case '90 days':
-      return 90;
-
-    case '12 months':
-      return 365;
-
-    default:
-      return 7;
-  }
-}
-
-function getChartMode(period: Period) {
-  switch (period) {
-    case '7 days':
-      return 'daily';
-
-    case '30 days':
-      return 'daily';
-
-    case '90 days':
-      return 'weekly';
-
-    case '12 months':
-      return 'monthly';
-
-    default:
-      return 'daily';
-  }
+function getChartModeForSpan(start: Date, end: Date): 'daily' | 'weekly' | 'monthly' {
+  const days = Math.max(1, Math.ceil((end.getTime() - start.getTime()) / 86400000));
+  if (days <= 35) return 'daily';
+  if (days <= 120) return 'weekly';
+  return 'monthly';
 }
 
 function startOfDay(date: Date) {
@@ -242,13 +151,16 @@ function addMonths(date: Date, months: number) {
   );
 }
 
-function getPeriodRange(period: Period, customFrom?: string, customTo?: string) {
-  const now = new Date();
-
+function getPeriodRange(
+  period: Period,
+  customFrom?: string,
+  customTo?: string,
+  dayStart = '00:00',
+) {
   if (period === 'custom' && customFrom && customTo) {
-    const currentStart = new Date(`${customFrom}T00:00:00`);
-    const currentEnd = new Date(`${customTo}T00:00:00`);
-    currentEnd.setDate(currentEnd.getDate() + 1);
+    const custom = getCustomDateRange(customFrom, customTo);
+    const currentStart = new Date(custom.from!);
+    const currentEnd = new Date(custom.to!);
     const duration = currentEnd.getTime() - currentStart.getTime();
     return {
       currentStart,
@@ -258,60 +170,21 @@ function getPeriodRange(period: Period, customFrom?: string, customTo?: string) 
     };
   }
 
-  if (period === '12 months') {
-    const currentMonth = startOfMonth(now);
-
-    const currentStart = addMonths(
-      currentMonth,
-      -11,
-    );
-
-    const currentEnd = addMonths(
-      currentMonth,
-      1,
-    );
-
-    const previousStart = addMonths(
-      currentStart,
-      -12,
-    );
-
-    const previousEnd = currentStart;
-
-    return {
-      currentStart,
-      currentEnd,
-      previousStart,
-      previousEnd,
-    };
-  }
-
-  const days = getPeriodDays(period);
-
-  const today = startOfDay(now);
-
-  const currentStart = addDays(
-    today,
-    -(days - 1),
+  const key = toReportPeriodKey(period);
+  const resolved = getReportPeriodRange(
+    key === 'custom' ? '30d' : key,
+    new Date(),
+    dayStart,
   );
-
-  const currentEnd = addDays(
-    today,
-    1,
-  );
-
-  const previousStart = addDays(
-    currentStart,
-    -days,
-  );
-
-  const previousEnd = currentStart;
+  const currentStart = new Date(resolved.from!);
+  const currentEnd = new Date(resolved.to!);
+  const duration = currentEnd.getTime() - currentStart.getTime();
 
   return {
     currentStart,
     currentEnd,
-    previousStart,
-    previousEnd,
+    previousStart: new Date(currentStart.getTime() - duration),
+    previousEnd: currentStart,
   };
 }
 
@@ -327,15 +200,7 @@ function formatCurrency(
   value: number,
   currency: string,
 ) {
-  try {
-    return new Intl.NumberFormat(undefined, {
-      style: 'currency',
-      currency: currency || 'USD',
-      maximumFractionDigits: 2,
-    }).format(value);
-  } catch {
-    return `${currency || 'USD'} ${value.toFixed(2)}`;
-  }
+  return formatReportMoney(value, currency);
 }
 
 function formatNumber(value: number) {
@@ -497,9 +362,8 @@ function buildOrderChart(
   orders: ReportOrder[],
   start: Date,
   end: Date,
-  period: Period,
 ) {
-  const mode = getChartMode(period);
+  const mode = getChartModeForSpan(start, end);
 
   if (mode === 'monthly') {
     return buildMonthlyChart(
@@ -546,20 +410,6 @@ function formatTrend(value: number) {
   const sign = value > 0 ? '+' : '';
 
   return `${sign}${value.toFixed(1)}%`;
-}
-
-function escapeCsv(value: string | number) {
-  const stringValue = String(value);
-
-  if (
-    stringValue.includes(',') ||
-    stringValue.includes('"') ||
-    stringValue.includes('\n')
-  ) {
-    return `"${stringValue.replaceAll('"', '""')}"`;
-  }
-
-  return stringValue;
 }
 
 function formatDateTime(value: string) {
@@ -618,6 +468,8 @@ export default function OrdersReportPage() {
 
   const [currency, setCurrency] =
     useState('USD');
+  const [dayStart, setDayStart] =
+    useState('00:00');
 
   const [loading, setLoading] =
     useState(true);
@@ -657,6 +509,9 @@ export default function OrdersReportPage() {
         setCurrency(
           data.restaurant.currency || 'USD',
         );
+        setDayStart(
+          data.restaurant.restaurant_day_start || '00:00',
+        );
       } catch (err) {
         console.error(
           'Orders report loading error:',
@@ -683,8 +538,8 @@ export default function OrdersReportPage() {
   }, [reloadKey]);
 
   const range = useMemo(
-    () => getPeriodRange(period, customFrom, customTo),
-    [period, customFrom, customTo],
+    () => getPeriodRange(period, customFrom, customTo, dayStart),
+    [period, customFrom, customTo, dayStart],
   );
 
   const currentOrders = useMemo(
@@ -844,13 +699,22 @@ export default function OrdersReportPage() {
         currentOrders,
         range.currentStart,
         range.currentEnd,
-        period,
       ),
     [
       currentOrders,
       range,
-      period,
     ],
+  );
+
+  const chartMode = useMemo(
+    () => getChartModeForSpan(range.currentStart, range.currentEnd),
+    [range],
+  );
+
+  const periodLabel = getPeriodLabelText(
+    toReportPeriodKey(period),
+    customFrom,
+    customTo,
   );
 
   const maxOrders = Math.max(
@@ -964,21 +828,20 @@ export default function OrdersReportPage() {
     return peakDate;
   }, [currentOrders]);
 
-  const averageDailyOrders =
-    useMemo(() => {
-      if (totalOrders === 0) {
-        return 0;
-      }
+  const averageDailyOrders = useMemo(() => {
+    if (totalOrders === 0) {
+      return 0;
+    }
 
-      if (period === '12 months') {
-        return totalOrders / 365;
-      }
+    const days = Math.max(
+      1,
+      Math.round(
+        (range.currentEnd.getTime() - range.currentStart.getTime()) / 86400000,
+      ),
+    );
 
-      return (
-        totalOrders /
-        getPeriodDays(period)
-      );
-    }, [totalOrders, period]);
+    return totalOrders / days;
+  }, [totalOrders, range]);
 
   const topPeriods = useMemo(() => {
     return [...chartData]
@@ -1001,84 +864,6 @@ export default function OrdersReportPage() {
       )
       .slice(0, 10);
   }, [currentOrders]);
-
-  function handleExport() {
-    if (currentOrders.length === 0) {
-      return;
-    }
-
-    const sortedOrders = [
-      ...currentOrders,
-    ].sort(
-      (a, b) =>
-        new Date(
-          b.created_at,
-        ).getTime() -
-        new Date(
-          a.created_at,
-        ).getTime(),
-    );
-
-    const header = [
-      'Order',
-      'Status',
-      'Created At',
-      'Total',
-    ];
-
-    const rows = sortedOrders.map(
-      (order) => [
-        formatOrderNumber(order),
-        getStageLabel(
-          getOrderStage(order.status),
-        ),
-        new Date(
-          order.created_at,
-        ).toISOString(),
-        Number(order.total || 0).toFixed(
-          2,
-        ),
-      ],
-    );
-
-    const csv = [
-      header,
-      ...rows,
-    ]
-      .map((row) =>
-        row
-          .map(escapeCsv)
-          .join(','),
-      )
-      .join('\n');
-
-    const blob = new Blob(
-      [`\uFEFF${csv}`],
-      {
-        type: 'text/csv;charset=utf-8;',
-      },
-    );
-
-    const url =
-      URL.createObjectURL(blob);
-
-    const link =
-      document.createElement('a');
-
-    link.href = url;
-
-    link.download = `partner-orders-${period
-      .replaceAll(' ', '-')
-      .toLowerCase()}.csv`;
-
-    document.body.appendChild(link);
-
-    link.click();
-
-    document.body.removeChild(link);
-
-    URL.revokeObjectURL(url);
-  }
 
   const mappedOrders =
     totalOrders - otherCount;
@@ -1452,18 +1237,18 @@ export default function OrdersReportPage() {
                     'var(--portal-text-muted)',
                 }}
               >
-                {period === '90 days'
+                {chartMode === 'weekly'
                   ? 'Weekly'
-                  : period === '12 months'
+                  : chartMode === 'monthly'
                     ? 'Monthly'
                     : 'Daily'}{' '}
                 order volume.
               </p>
             </div>
 
-            <div className="text-right">
+            <div className="min-w-0 text-right">
               <div
-                className="text-2xl font-black"
+                className="max-w-full text-[clamp(1.1rem,1.6vw,1.45rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums"
                 style={{
                   color:
                     'var(--portal-accent)',
@@ -2358,7 +2143,7 @@ export default function OrdersReportPage() {
           }}
         >
           <span>
-            Report period: {period}
+            Report period: {periodLabel}
           </span>
 
           <span>
@@ -2391,7 +2176,7 @@ function MetricCard({
 
   return (
     <div
-      className="rounded-2xl border p-5"
+      className="min-w-0 overflow-hidden rounded-2xl border p-5"
       style={{
         borderColor:
           'var(--portal-border)',
@@ -2401,7 +2186,7 @@ function MetricCard({
     >
       <div className="flex items-start justify-between gap-3">
         <div
-          className="flex h-10 w-10 items-center justify-center rounded-xl"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
           style={{
             background:
               'var(--portal-accent-soft)',
@@ -2414,7 +2199,7 @@ function MetricCard({
 
         {trend !== null && (
           <div
-            className="flex items-center gap-1 text-[10px] font-black"
+            className="flex shrink-0 items-center gap-1 text-[10px] font-black"
             style={{
               color:
                 'var(--portal-accent)',
@@ -2431,7 +2216,7 @@ function MetricCard({
         )}
       </div>
 
-      <div className="mt-5">
+      <div className="mt-5 min-w-0">
         <div
           className="text-[10px] font-black uppercase tracking-[0.16em]"
           style={{
@@ -2442,7 +2227,7 @@ function MetricCard({
           {label}
         </div>
 
-        <div className="mt-1 text-2xl font-black tracking-tight">
+        <div className="mt-1 max-w-full text-[clamp(1.1rem,1.6vw,1.45rem)] font-black leading-tight tracking-tight break-words [overflow-wrap:anywhere] tabular-nums">
           {value}
         </div>
 
@@ -2478,7 +2263,7 @@ function StageCard({
 
   return (
     <div
-      className="rounded-xl border p-4"
+      className="min-w-0 overflow-hidden rounded-xl border p-4"
       style={{
         borderColor:
           highlight
@@ -2491,12 +2276,12 @@ function StageCard({
       }}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-black">
+        <span className="min-w-0 truncate text-xs font-black">
           {label}
         </span>
 
         <span
-          className="text-[10px] font-bold"
+          className="shrink-0 text-[10px] font-bold"
           style={{
             color:
               'var(--portal-text-muted)',
@@ -2508,7 +2293,7 @@ function StageCard({
         </span>
       </div>
 
-      <div className="mt-3 text-2xl font-black">
+      <div className="mt-3 max-w-full text-[clamp(1.1rem,1.6vw,1.45rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
         {formatNumber(count)}
       </div>
 
@@ -2543,7 +2328,7 @@ function SnapshotCard({
 }) {
   return (
     <div
-      className="rounded-xl border p-4"
+      className="min-w-0 overflow-hidden rounded-xl border p-4"
       style={{
         borderColor:
           'var(--portal-border)',
@@ -2557,6 +2342,7 @@ function SnapshotCard({
         }}
       >
         <span
+          className="shrink-0"
           style={{
             color:
               'var(--portal-accent)',
@@ -2565,10 +2351,10 @@ function SnapshotCard({
           {icon}
         </span>
 
-        {label}
+        <span className="min-w-0 truncate">{label}</span>
       </div>
 
-      <div className="mt-2 text-lg font-black">
+      <div className="mt-2 max-w-full text-base sm:text-lg font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
         {value}
       </div>
     </div>
@@ -2590,7 +2376,7 @@ function ComparisonCard({
 
   return (
     <div
-      className="rounded-xl border p-4"
+      className="min-w-0 overflow-hidden rounded-xl border p-4"
       style={{
         borderColor:
           'var(--portal-border)',
@@ -2606,13 +2392,13 @@ function ComparisonCard({
         {label}
       </div>
 
-      <div className="mt-2 flex items-end justify-between gap-3">
-        <div className="text-xl font-black">
+      <div className="mt-2 flex flex-wrap items-end justify-between gap-2">
+        <div className="min-w-0 max-w-full text-[clamp(1.05rem,1.5vw,1.25rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
           {formatNumber(current)}
         </div>
 
         <div
-          className="flex items-center gap-1 text-[10px] font-black"
+          className="flex shrink-0 items-center gap-1 text-[10px] font-black"
           style={{
             color:
               'var(--portal-accent)',
@@ -2629,7 +2415,7 @@ function ComparisonCard({
       </div>
 
       <div
-        className="mt-1 text-[10px]"
+        className="mt-1 text-[10px] break-words tabular-nums"
         style={{
           color:
             'var(--portal-text-muted)',

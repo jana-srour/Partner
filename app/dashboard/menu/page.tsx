@@ -2948,34 +2948,34 @@ export default function MenuManagementPage() {
             STATS
         ================================================= */}
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-7">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-7">
 
-          <div className="rounded-2xl p-4" style={{ background: 'var(--portal-surface)', border: '1px solid var(--portal-border)' }}>
+          <div className="min-w-0 overflow-hidden rounded-2xl p-4" style={{ background: 'var(--portal-surface)', border: '1px solid var(--portal-border)' }}>
             <p className="text-[10px] uppercase tracking-wider font-bold" style={{ color: 'var(--portal-text)' }}>
               Items
             </p>
 
-            <p className="text-2xl font-black mt-1">
+            <p className="text-[clamp(1.25rem,2vw,1.5rem)] font-black mt-1 break-words tabular-nums">
               {items.length}
             </p>
           </div>
 
-          <div className="rounded-2xl p-4" style={{ background: 'var(--portal-surface)', border: '1px solid var(--portal-border)' }}>
+          <div className="min-w-0 overflow-hidden rounded-2xl p-4" style={{ background: 'var(--portal-surface)', border: '1px solid var(--portal-border)' }}>
             <p className="text-[10px] uppercase tracking-wider font-bold" style={{ color: 'var(--portal-text)' }}>
               Categories
             </p>
 
-            <p className="text-2xl font-black mt-1">
+            <p className="text-[clamp(1.25rem,2vw,1.5rem)] font-black mt-1 break-words tabular-nums">
               {categories.length}
             </p>
           </div>
 
-          <div className="rounded-2xl p-4" style={{ background: 'var(--portal-surface)', border: '1px solid var(--portal-border)' }}>
+          <div className="min-w-0 overflow-hidden rounded-2xl p-4" style={{ background: 'var(--portal-surface)', border: '1px solid var(--portal-border)' }}>
             <p className="text-[10px] uppercase tracking-wider font-bold" style={{ color: 'var(--portal-text)' }}>
               Available
             </p>
 
-            <p className="text-2xl font-black mt-1" style={{ color: 'var(--portal-accent)' }}>
+            <p className="text-[clamp(1.25rem,2vw,1.5rem)] font-black mt-1 break-words tabular-nums" style={{ color: 'var(--portal-accent)' }}>
               {
                 items.filter(
                   (item) =>
@@ -2985,12 +2985,12 @@ export default function MenuManagementPage() {
             </p>
           </div>
 
-          <div className="rounded-2xl p-4" style={{ background: 'var(--portal-surface)', border: '1px solid var(--portal-border)' }}>
+          <div className="min-w-0 overflow-hidden rounded-2xl p-4" style={{ background: 'var(--portal-surface)', border: '1px solid var(--portal-border)' }}>
             <p className="text-[10px] uppercase tracking-wider font-bold" style={{ color: 'var(--portal-text)' }}>
               Promotions
             </p>
 
-            <p className="text-2xl font-black mt-1" style={{ color: 'var(--portal-accent)' }}>
+            <p className="text-[clamp(1.25rem,2vw,1.5rem)] font-black mt-1 break-words tabular-nums" style={{ color: 'var(--portal-accent)' }}>
               {
                 items.filter(
                   (item) =>
@@ -3284,11 +3284,11 @@ export default function MenuManagementPage() {
 
                     <div className="p-5">
 
-                      <div className="flex items-start justify-between gap-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2.5 min-w-0">
 
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
 
-                          <h3 className="text-lg font-black truncate" style={{ color: 'var(--portal-text)' }}>
+                          <h3 className="text-lg font-black break-words" style={{ color: 'var(--portal-text)' }}>
                             {item.name}
                           </h3>
 
@@ -3296,22 +3296,22 @@ export default function MenuManagementPage() {
 
                         </div>
 
-                        <div className="shrink-0 text-right">
+                        <div className="min-w-0 max-w-full ml-auto text-right">
 
                           {hasDiscount ? (
                             <>
-                              <p className="text-xs text-[#999BA3] line-through">
+                              <p className="text-xs text-[#999BA3] line-through break-words [overflow-wrap:anywhere] tabular-nums">
                                 {restaurantSettings.currency}
                                 {formatPrice(getAdjustedPrice(item))}
                               </p>
 
-                              <span className="px-2.5 py-1 rounded-lg text-sm font-black" style={{ background: 'var(--portal-accent-soft)', color: 'var(--portal-accent)' }}>
+                              <span className="inline-block max-w-full px-2.5 py-1 rounded-lg text-sm font-black break-words [overflow-wrap:anywhere] tabular-nums" style={{ background: 'var(--portal-accent-soft)', color: 'var(--portal-accent)' }}>
                                 {restaurantSettings.currency}
                                 {formatPrice(discountedPrice)}
                               </span>
                             </>
                           ) : (
-                            <span className="px-2.5 py-1 rounded-lg text-sm font-black" style={{ background: 'var(--portal-accent-soft)', color: 'var(--portal-accent)' }}>
+                            <span className="inline-block max-w-full px-2.5 py-1 rounded-lg text-sm font-black break-words [overflow-wrap:anywhere] tabular-nums" style={{ background: 'var(--portal-accent-soft)', color: 'var(--portal-accent)' }}>
                               {restaurantSettings.currency}
                               {formatPrice(getAdjustedPrice(item))}
                             </span>
@@ -3341,7 +3341,7 @@ export default function MenuManagementPage() {
                             {itemSizes.map((size) => (
                               <span
                                 key={size.id}
-                                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold tabular-nums"
+                                className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold tabular-nums"
                                 style={{
                                   background: 'var(--portal-background)',
                                   border: '1px solid var(--portal-border)',
@@ -3349,7 +3349,7 @@ export default function MenuManagementPage() {
                                 }}
                               >
                                 <span>{size.name}</span>
-                                <span style={{ color: 'var(--portal-accent)' }}>
+                                <span className="break-words [overflow-wrap:anywhere]" style={{ color: 'var(--portal-accent)' }}>
                                   {restaurantSettings.currency}
                                   {formatPrice(size.price)}
                                 </span>

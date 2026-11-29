@@ -3,7 +3,7 @@
 import { FormEvent, useState } from 'react';
 import { ArrowUpRight, Check, Mail, MessageSquare, Sparkles } from 'lucide-react';
 
-const APP_VERSION = '5.0.0';
+const APP_VERSION = '5.1.0';
 const FEEDBACK_EMAIL = 'novera.labs1@gmail.com';
 
 export default function AboutPage() {

@@ -867,13 +867,13 @@ export default function OrdersPage() {
           </div>
 
           <div
-            className="flex items-center gap-3 rounded-2xl border px-5 py-3 shadow-sm self-start sm:self-auto"
+            className="flex min-w-0 w-full sm:w-auto sm:max-w-sm items-center gap-3 overflow-hidden rounded-2xl border px-5 py-3.5 shadow-sm self-start sm:self-auto"
             style={{
               borderColor: 'var(--portal-border)',
               background: 'var(--portal-surface)',
             }}
           >
-            <div>
+            <div className="min-w-0 flex-1">
               <p
                 className="text-[9px] font-black uppercase tracking-[0.16em]"
                 style={{ color: 'var(--portal-text)', opacity: 0.7 }}
@@ -886,18 +886,18 @@ export default function OrdersPage() {
               >
                 {currentMonthLabel}
               </p>
-              <p className="mt-1 text-2xl font-black">
+              <p className="mt-1 max-w-full text-[clamp(1.1rem,1.7vw,1.5rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
                 {currency}
                 {formatPrice(totalRevenue)}
               </p>
               <p
-                className="mt-0.5 text-[10px]"
+                className="mt-0.5 text-[10px] leading-snug break-words [overflow-wrap:anywhere] tabular-nums"
                 style={{ color: 'var(--portal-text)', opacity: 0.55 }}
               >
                 Awaiting payment: {currency}{formatPrice(pendingMonthAmount)}
               </p>
               <p
-                className="mt-0.5 text-[10px]"
+                className="mt-0.5 text-[10px] leading-snug break-words [overflow-wrap:anywhere] tabular-nums"
                 style={{ color: 'var(--portal-text)', opacity: 0.55 }}
               >
                 All-time delivered: {currency}{formatPrice(allTimeRevenue)}
@@ -915,18 +915,18 @@ export default function OrdersPage() {
         )}
 
         {/* Status Breakdown KPI Cards */}
-        <section className="mb-6 grid grid-cols-2 gap-4 xl:grid-cols-4">
+        <section className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {statuses.map((status) => (
             <div
               key={status}
-              className="rounded-2xl border p-5 shadow-sm"
+              className="min-w-0 overflow-hidden rounded-2xl border p-5 shadow-sm"
               style={{
                 borderColor: 'var(--portal-border)',
                 background: 'var(--portal-surface)',
                 color: 'var(--portal-text)',
               }}
             >
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <p
                   className="text-[9px] font-black uppercase tracking-[0.16em]"
                   style={{ color: 'var(--portal-text)', opacity: 0.7 }}
@@ -934,11 +934,11 @@ export default function OrdersPage() {
                   {status}
                 </p>
                 <span
-                  className="h-2 w-2 rounded-full"
+                  className="h-2 w-2 shrink-0 rounded-full"
                   style={{ background: getStatusAccent(status) }}
                 />
               </div>
-              <p className="mt-3 text-3xl font-black">
+              <p className="mt-3 max-w-full text-[clamp(1.35rem,2vw,1.875rem)] font-black leading-tight break-words tabular-nums">
                 {orders.filter((order) => order.status === status).length}
               </p>
               <p className="mt-1 text-xs opacity-70">Orders in this stage</p>
@@ -1289,9 +1289,9 @@ export default function OrdersPage() {
                                     </div>
                                     <div className="flex min-w-0 items-start gap-2 rounded-lg border px-3 py-2" style={{ borderColor: 'var(--portal-border)', background: 'var(--portal-surface)' }}>
                                       <DollarSign className="mt-0.5 h-3.5 w-3.5 shrink-0 opacity-60" />
-                                      <div className="min-w-0">
+                                      <div className="min-w-0 flex-1">
                                         <p className="text-[9px] font-black uppercase tracking-[0.12em] opacity-55">Delivery fee</p>
-                                        <p className="mt-0.5 text-xs font-black">{currency}{formatPrice(order.deliveryFee > 0 ? order.deliveryFee : deliveryFee)}</p>
+                                        <p className="mt-0.5 text-xs font-black break-words [overflow-wrap:anywhere] tabular-nums">{currency}{formatPrice(order.deliveryFee > 0 ? order.deliveryFee : deliveryFee)}</p>
                                       </div>
                                     </div>
                                   </div>
@@ -1302,8 +1302,8 @@ export default function OrdersPage() {
                             </div>
 
                             {/* Total, Status Selector, and Print Button */}
-                            <div className="flex flex-wrap items-center gap-3">
-                              <strong className="text-base font-black">
+                            <div className="flex flex-wrap items-center gap-3 min-w-0">
+                              <strong className="text-base font-black break-words [overflow-wrap:anywhere] tabular-nums">
                                 {currency}
                                 {formatPrice(order.total)}
                               </strong>

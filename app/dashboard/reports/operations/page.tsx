@@ -179,7 +179,10 @@ export default function OperationsReportPage() {
   }, [period, customFrom, customTo]);
 
   useEffect(() => {
-    void loadReport();
+    const timer = window.setTimeout(() => {
+      void loadReport();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [loadReport]);
 
   /*
@@ -1087,14 +1090,14 @@ function KpiCard({
 }) {
   return (
     <div
-      className="rounded-2xl border p-5"
+      className="min-w-0 overflow-hidden rounded-2xl border p-5"
       style={{
         borderColor: 'var(--portal-border)',
         background: 'var(--portal-surface)',
       }}
     >
       <div
-        className="flex h-10 w-10 items-center justify-center rounded-xl"
+        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
         style={{
           color: 'var(--portal-accent)',
           background: 'var(--portal-accent-soft)',
@@ -1112,7 +1115,7 @@ function KpiCard({
         {label}
       </p>
 
-      <p className="mt-2 text-2xl font-black tracking-tight">
+      <p className="mt-2 max-w-full text-[clamp(1.05rem,1.55vw,1.4rem)] font-black leading-tight tracking-tight break-words [overflow-wrap:anywhere] tabular-nums">
         {value}
       </p>
 
@@ -1140,9 +1143,9 @@ function MetricBlock({
   detail: string;
 }) {
   return (
-    <div className="p-5">
+    <div className="min-w-0 overflow-hidden p-5">
       <div
-        className="flex h-9 w-9 items-center justify-center rounded-xl"
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
         style={{
           color: 'var(--portal-accent)',
           background: 'var(--portal-accent-soft)',
@@ -1160,7 +1163,7 @@ function MetricBlock({
         {label}
       </p>
 
-      <p className="mt-2 text-xl font-black">
+      <p className="mt-2 max-w-full text-[clamp(1.05rem,1.5vw,1.25rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums">
         {value}
       </p>
 
@@ -1189,17 +1192,17 @@ function SignalRow({
 }) {
   return (
     <div
-      className="rounded-xl border p-4"
+      className="min-w-0 overflow-hidden rounded-xl border p-4"
       style={{
         borderColor: 'var(--portal-border)',
         background: 'var(--portal-background)',
       }}
     >
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-xs font-black">{label}</p>
+      <div className="flex flex-wrap items-center justify-between gap-3 min-w-0">
+        <p className="min-w-0 flex-1 text-xs font-black">{label}</p>
 
         <span
-          className="text-sm font-black"
+          className="min-w-0 max-w-full ml-auto text-right text-sm font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums"
           style={{
             color: attention
               ? 'var(--portal-accent)'
@@ -1235,15 +1238,15 @@ function InsightCard({
 }) {
   return (
     <div
-      className="rounded-2xl border p-5"
+      className="min-w-0 overflow-hidden rounded-2xl border p-5"
       style={{
         borderColor: 'var(--portal-border)',
         background: 'var(--portal-surface)',
       }}
     >
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div
-          className="flex h-9 w-9 items-center justify-center rounded-xl"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
           style={{
             color: 'var(--portal-accent)',
             background: 'var(--portal-accent-soft)',
@@ -1253,7 +1256,7 @@ function InsightCard({
         </div>
 
         <span
-          className="text-lg font-black"
+          className="min-w-0 max-w-full ml-auto text-right text-[clamp(1rem,1.4vw,1.15rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums"
           style={{
             color: 'var(--portal-accent)',
           }}

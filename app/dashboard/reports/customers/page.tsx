@@ -1474,11 +1474,11 @@ export default function CustomersReportPage() {
               (item) => (
                 <div
                   key={item.label}
-                  className="p-5"
+                  className="min-w-0 overflow-hidden p-5"
                 >
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center justify-between gap-2">
                     <p
-                      className="text-[10px] font-black uppercase tracking-[0.14em]"
+                      className="min-w-0 text-[10px] font-black uppercase tracking-[0.14em]"
                       style={{
                         color:
                           'var(--portal-text-muted)',
@@ -1488,7 +1488,7 @@ export default function CustomersReportPage() {
                     </p>
 
                     <span
-                      className="inline-flex items-center gap-1 text-[10px] font-black"
+                      className="inline-flex shrink-0 items-center gap-1 text-[10px] font-black"
                       style={{
                         color:
                           item.positive
@@ -1510,7 +1510,7 @@ export default function CustomersReportPage() {
                     </span>
                   </div>
 
-                  <p className="mt-4 text-2xl font-black tracking-tight">
+                  <p className="mt-4 max-w-full text-[clamp(1.05rem,1.55vw,1.4rem)] font-black leading-tight tracking-tight break-words [overflow-wrap:anywhere] tabular-nums">
                     {item.value}
                   </p>
                 </div>
@@ -1523,7 +1523,7 @@ export default function CustomersReportPage() {
         <div className="grid gap-4 lg:grid-cols-2">
           {/* SEGMENTS */}
           <section
-            className="rounded-2xl border p-5"
+            className="min-w-0 overflow-hidden rounded-2xl border p-5"
             style={{
               borderColor:
                 'var(--portal-border)',
@@ -1534,6 +1534,7 @@ export default function CustomersReportPage() {
             <div className="flex items-center gap-2">
               <UserCheck
                 size={17}
+                className="shrink-0"
                 style={{
                   color:
                     'var(--portal-accent)',
@@ -1562,7 +1563,7 @@ export default function CustomersReportPage() {
                     key={
                       segment.label
                     }
-                    className="rounded-xl border p-4"
+                    className="min-w-0 overflow-hidden rounded-xl border p-4"
                     style={{
                       borderColor:
                         'var(--portal-border)',
@@ -1570,8 +1571,8 @@ export default function CustomersReportPage() {
                         'var(--portal-background)',
                     }}
                   >
-                    <div className="flex items-center justify-between gap-4">
-                      <div>
+                    <div className="flex flex-wrap items-center justify-between gap-3 min-w-0">
+                      <div className="min-w-0 flex-1">
                         <p className="text-xs font-black">
                           {segment.label}
                         </p>
@@ -1589,9 +1590,9 @@ export default function CustomersReportPage() {
                         </p>
                       </div>
 
-                      <div className="text-right">
+                      <div className="min-w-0 max-w-full ml-auto text-right">
                         <p
-                          className="text-sm font-black"
+                          className="text-sm font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums"
                           style={{
                             color:
                               'var(--portal-accent)',
@@ -2193,7 +2194,7 @@ function KpiCard({
 }) {
   return (
     <div
-      className="rounded-2xl border p-5"
+      className="min-w-0 overflow-hidden rounded-2xl border p-5"
       style={{
         borderColor:
           'var(--portal-border)',
@@ -2203,7 +2204,7 @@ function KpiCard({
     >
       <div className="flex items-start justify-between gap-4">
         <div
-          className="flex h-10 w-10 items-center justify-center rounded-xl"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
           style={{
             color:
               'var(--portal-accent)',
@@ -2216,7 +2217,7 @@ function KpiCard({
 
         {positive !== undefined && (
           <span
-            className="inline-flex items-center gap-1 text-[10px] font-black"
+            className="inline-flex shrink-0 items-center gap-1 text-[10px] font-black"
             style={{
               color:
                 positive
@@ -2251,7 +2252,7 @@ function KpiCard({
         {label}
       </p>
 
-      <p className="mt-2 text-2xl font-black tracking-tight">
+      <p className="mt-2 max-w-full text-[clamp(1.05rem,1.55vw,1.4rem)] font-black leading-tight tracking-tight break-words [overflow-wrap:anywhere] tabular-nums">
         {value}
       </p>
 
@@ -2281,7 +2282,7 @@ function InsightCard({
 }) {
   return (
     <div
-      className="rounded-2xl border p-5"
+      className="min-w-0 overflow-hidden rounded-2xl border p-5"
       style={{
         borderColor:
           'var(--portal-border)',
@@ -2289,9 +2290,9 @@ function InsightCard({
           'var(--portal-surface)',
       }}
     >
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div
-          className="flex h-9 w-9 items-center justify-center rounded-xl"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
           style={{
             color:
               'var(--portal-accent)',
@@ -2303,7 +2304,7 @@ function InsightCard({
         </div>
 
         <span
-          className="text-lg font-black"
+          className="min-w-0 max-w-full ml-auto text-right text-[clamp(1rem,1.4vw,1.15rem)] font-black leading-tight break-words [overflow-wrap:anywhere] tabular-nums"
           style={{
             color:
               'var(--portal-accent)',

@@ -36,6 +36,12 @@ import {
   DEFAULT_HERO_ELEMENTS_ORDER,
   DEFAULT_SECTION_ORDER,
   defaultPublicMenuDesign,
+  ensureReadableMutedColor,
+  ensureReadableTextColor,
+  expandHex,
+  getContrastRatio,
+  getContrastTextColor,
+  isLightColor,
   loadPublicMenuDesign,
   publicMenuPresets,
   resetPublicMenuDesign,
@@ -264,6 +270,7 @@ export function PublicMenuStudio({
   const [activeTab, setActiveTab] = useState<
     'builder' | 'presets' | 'cover' | 'colors' | 'layout' | 'content'
   >('builder');
+  const [autoTextSync, setAutoTextSync] = useState(true);
 
   useEffect(() => {
     if (!restaurantId) {
@@ -327,11 +334,40 @@ export function PublicMenuStudio({
     value: string
   ) => {
     setFeedback(null);
-    setDesign((prev) => ({
-      ...prev,
-      preset_id: 'custom',
-      [key]: value,
-    }));
+    setDesign((prev) => {
+      const next: PublicMenuDesign = {
+        ...prev,
+        preset_id: 'custom',
+        [key]: value,
+      };
+
+      const normalized = expandHex(value, '');
+      if (autoTextSync && normalized) {
+        if (key === 'bg_color' || key === 'surface_color') {
+          const lightBg = isLightColor(normalized);
+          next.text_color = lightBg ? '#141720' : '#F8FAFC';
+          next.muted_text_color = lightBg ? '#525866' : '#A6ACB8';
+        } else if (key === 'accent_color') {
+          next.button_text_color = getContrastTextColor(normalized);
+        }
+      }
+
+      return next;
+    });
+  };
+
+  const autoFixTextContrast = () => {
+    setFeedback(null);
+    setDesign((prev) => {
+      const lightBg = isLightColor(prev.bg_color);
+      return {
+        ...prev,
+        preset_id: 'custom',
+        text_color: lightBg ? '#141720' : '#F8FAFC',
+        muted_text_color: lightBg ? '#525866' : '#A6ACB8',
+        button_text_color: getContrastTextColor(prev.accent_color),
+      };
+    });
   };
 
   const moveItemInList = <T extends string>(
@@ -435,7 +471,7 @@ export function PublicMenuStudio({
     setDesign(result.design);
     setFeedback({
       type: 'success',
-      message: 'Public menu design & layout saved and synced live.',
+      message: 'Public menu design & layout saved and synced live to Supabase.',
     });
   };
 
@@ -478,6 +514,35 @@ export function PublicMenuStudio({
     design.hero_alignment === 'center' ||
     (design.hero_alignment === 'auto' && design.layout_mode === 'magazine-stack');
 
+  const pagePreviewText = ensureReadableTextColor(design.text_color, design.bg_color);
+  const pagePreviewMuted = ensureReadableMutedColor(design.muted_text_color, design.bg_color);
+  const surfacePreviewBg =
+    design.card_style === 'minimal-luxe' ? design.bg_color : design.surface_color;
+  const surfacePreviewText = ensureReadableTextColor(design.text_color, surfacePreviewBg);
+  const surfacePreviewMuted = ensureReadableMutedColor(
+    design.muted_text_color,
+    surfacePreviewBg
+  );
+  const heroPreviewText = design.cover_image_url
+    ? '#FFFFFF'
+    : ensureReadableTextColor(design.text_color, design.hero_bg_color);
+  const heroPreviewMuted = design.cover_image_url
+    ? 'rgba(255,255,255,0.84)'
+    : ensureReadableMutedColor(design.muted_text_color, design.hero_bg_color);
+  const heroPreviewIsDark =
+    Boolean(design.cover_image_url) || !isLightColor(design.hero_bg_color);
+  const previewButtonText = ensureReadableTextColor(
+    design.button_text_color,
+    design.accent_color,
+    3.0
+  );
+  const footerPreviewText = getContrastTextColor(design.hero_bg_color);
+  const studioAccentText = getContrastTextColor(theme.portal_accent);
+
+  const lowBodyContrast =
+    getContrastRatio(design.text_color, design.bg_color) < 3.8 ||
+    getContrastRatio(design.text_color, design.surface_color) < 3.8;
+
   const renderMiniHeroElement = (elementId: HeroElementId) => {
     switch (elementId) {
       case 'logo':
@@ -501,7 +566,7 @@ export function PublicMenuStudio({
               className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[10px] font-black uppercase tracking-[0.16em]"
               style={{
                 background: `linear-gradient(135deg, ${design.accent_color}, ${design.secondary_accent_color})`,
-                color: design.button_text_color,
+                color: previewButtonText,
               }}
             >
               <Sparkles className="h-3 w-3" />
@@ -519,7 +584,7 @@ export function PublicMenuStudio({
             }`}
             style={{
               fontFamily: previewHeadingFont,
-              color: design.cover_image_url ? '#FFFFFF' : design.text_color,
+              color: heroPreviewText,
             }}
           >
             {restaurantName || 'Your Restaurant'}
@@ -533,9 +598,7 @@ export function PublicMenuStudio({
             key="description"
             className="text-xs leading-relaxed"
             style={{
-              color: design.cover_image_url
-                ? 'rgba(255,255,255,0.82)'
-                : design.muted_text_color,
+              color: heroPreviewMuted,
             }}
           >
             {design.hero_tagline || defaultPublicMenuDesign.hero_tagline}
@@ -547,7 +610,8 @@ export function PublicMenuStudio({
           <motion.p
             layout
             key="address"
-            className="text-[11px] font-semibold opacity-75"
+            className="text-[11px] font-semibold"
+            style={{ color: heroPreviewMuted }}
           >
             Downtown Main Boulevard · Open Now
           </motion.p>
@@ -565,8 +629,13 @@ export function PublicMenuStudio({
                 key={lbl}
                 className="rounded-lg border px-2 py-0.5 text-[10px] font-bold"
                 style={{
-                  borderColor: 'rgba(255,255,255,0.2)',
-                  background: 'rgba(255,255,255,0.08)',
+                  borderColor: heroPreviewIsDark
+                    ? 'rgba(255,255,255,0.22)'
+                    : 'rgba(20,23,32,0.16)',
+                  background: heroPreviewIsDark
+                    ? 'rgba(255,255,255,0.09)'
+                    : 'rgba(255,255,255,0.72)',
+                  color: heroPreviewText,
                 }}
               >
                 {lbl}
@@ -585,7 +654,7 @@ export function PublicMenuStudio({
               className="inline-flex items-center rounded-xl px-3.5 py-1.5 text-[11px] font-black shadow-md"
               style={{
                 background: `linear-gradient(135deg, ${design.accent_color}, ${design.secondary_accent_color})`,
-                color: design.button_text_color,
+                color: previewButtonText,
               }}
             >
               {design.hero_cta_text || 'Explore Full Menu'}
@@ -598,9 +667,10 @@ export function PublicMenuStudio({
           <motion.div
             layout
             key="stats"
-            className={`flex gap-3 text-[10px] font-bold opacity-80 ${
+            className={`flex gap-3 text-[10px] font-bold ${
               previewCentered ? 'justify-center' : ''
             }`}
+            style={{ color: heroPreviewMuted }}
           >
             <span>28 Dishes</span>
             <span>·</span>
@@ -623,6 +693,7 @@ export function PublicMenuStudio({
             style={{
               background: design.hero_bg_color,
               borderColor: `${design.accent_color}30`,
+              color: heroPreviewText,
             }}
           >
             {design.cover_image_url ? (
@@ -680,6 +751,7 @@ export function PublicMenuStudio({
                       design.card_style === 'editorial-border'
                         ? design.accent_color
                         : design.border_color,
+                    color: surfacePreviewText,
                   }}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -698,7 +770,7 @@ export function PublicMenuStudio({
                   </div>
                   <p
                     className="mt-1 text-xs font-black"
-                    style={{ fontFamily: previewHeadingFont, color: design.text_color }}
+                    style={{ fontFamily: previewHeadingFont, color: surfacePreviewText }}
                   >
                     Truffle Wagyu Burger
                   </p>
@@ -710,7 +782,7 @@ export function PublicMenuStudio({
                           className="rounded px-1.5 py-0.5 text-[9px] font-bold border"
                           style={{
                             background: idx === 1 ? design.accent_color : 'transparent',
-                            color: idx === 1 ? design.button_text_color : design.muted_text_color,
+                            color: idx === 1 ? previewButtonText : surfacePreviewMuted,
                             borderColor: idx === 1 ? design.accent_color : design.border_color,
                           }}
                         >
@@ -722,7 +794,7 @@ export function PublicMenuStudio({
                       className="rounded-md px-2 py-0.5 text-[9px] font-black"
                       style={{
                         background: `linear-gradient(135deg, ${design.accent_color}, ${design.secondary_accent_color})`,
-                        color: design.button_text_color,
+                        color: previewButtonText,
                       }}
                     >
                       + Add
@@ -739,9 +811,13 @@ export function PublicMenuStudio({
             layout
             key="preview-branches"
             className="flex items-center justify-between rounded-xl border px-3 py-2 text-[11px]"
-            style={{ background: design.surface_color, borderColor: design.border_color }}
+            style={{
+              background: design.surface_color,
+              borderColor: design.border_color,
+              color: surfacePreviewText,
+            }}
           >
-            <span className="font-bold opacity-75">Branch Selector</span>
+            <span className="font-bold opacity-80">Branch Selector</span>
             <span className="font-black" style={{ color: design.accent_color }}>
               Main Branch ▾
             </span>
@@ -756,13 +832,14 @@ export function PublicMenuStudio({
             style={{
               background: `linear-gradient(135deg, ${design.accent_color}22, ${design.secondary_accent_color}22)`,
               borderColor: `${design.accent_color}45`,
+              color: pagePreviewText,
             }}
           >
             <span className="text-[11px] font-black">Swipeable Promo Ad Banners</span>
             <div className="flex gap-1">
               <span className="h-1.5 w-4 rounded-full" style={{ background: design.accent_color }} />
-              <span className="h-1.5 w-1.5 rounded-full opacity-40" style={{ background: design.text_color }} />
-              <span className="h-1.5 w-1.5 rounded-full opacity-40" style={{ background: design.text_color }} />
+              <span className="h-1.5 w-1.5 rounded-full opacity-40" style={{ background: pagePreviewText }} />
+              <span className="h-1.5 w-1.5 rounded-full opacity-40" style={{ background: pagePreviewText }} />
             </div>
           </motion.div>
         );
@@ -773,7 +850,11 @@ export function PublicMenuStudio({
             layout
             key="preview-specials"
             className="rounded-xl border px-3.5 py-2.5"
-            style={{ background: design.surface_color, borderColor: design.border_color }}
+            style={{
+              background: design.surface_color,
+              borderColor: design.border_color,
+              color: surfacePreviewText,
+            }}
           >
             <p className="text-[11px] font-black" style={{ color: design.accent_color }}>
               {design.specials_title || 'Chef Specials & Active Offers'}
@@ -786,16 +867,24 @@ export function PublicMenuStudio({
             layout
             key="preview-categories-nav"
             className="flex items-center gap-1.5 overflow-hidden rounded-xl border px-2.5 py-2"
-            style={{ background: design.surface_color, borderColor: design.border_color }}
+            style={{
+              background: design.surface_color,
+              borderColor: design.border_color,
+              color: surfacePreviewText,
+            }}
           >
             <span
               className="rounded-lg px-2 py-0.5 text-[10px] font-black"
-              style={{ background: design.accent_color, color: design.button_text_color }}
+              style={{ background: design.accent_color, color: previewButtonText }}
             >
               All
             </span>
             {['Starters', 'Burgers', 'Desserts'].map((c) => (
-              <span key={c} className="px-2 py-0.5 text-[10px] font-bold opacity-70">
+              <span
+                key={c}
+                className="px-2 py-0.5 text-[10px] font-bold"
+                style={{ color: surfacePreviewMuted }}
+              >
                 {c}
               </span>
             ))}
@@ -822,6 +911,7 @@ export function PublicMenuStudio({
                   borderRadius: previewRadius,
                   background: design.surface_color,
                   borderColor: design.border_color,
+                  color: surfacePreviewText,
                 }}
               >
                 <p className="text-[11px] font-black truncate">{dish}</p>
@@ -838,11 +928,15 @@ export function PublicMenuStudio({
           <motion.div
             layout
             key="preview-footer"
-            className="rounded-xl border px-3.5 py-2 flex items-center justify-between text-[10px] opacity-80"
-            style={{ background: design.hero_bg_color, borderColor: design.border_color }}
+            className="rounded-xl border px-3.5 py-2 flex items-center justify-between text-[10px]"
+            style={{
+              background: design.hero_bg_color,
+              borderColor: design.border_color,
+              color: footerPreviewText,
+            }}
           >
             <span className="font-bold">{restaurantName || 'Your Restaurant'}</span>
-            <span>Footer & Socials</span>
+            <span className="opacity-80">Footer & Socials</span>
           </motion.div>
         );
     }
@@ -931,7 +1025,7 @@ export function PublicMenuStudio({
                 className="inline-flex items-center gap-2 rounded-2xl px-5 py-2.5 text-xs font-black shadow-lg transition hover:opacity-95 disabled:opacity-50 whitespace-nowrap"
                 style={{
                   background: `linear-gradient(135deg, ${design.accent_color}, ${design.secondary_accent_color})`,
-                  color: design.button_text_color,
+                  color: previewButtonText,
                 }}
               >
                 <Save className="h-3.5 w-3.5" />
@@ -946,10 +1040,10 @@ export function PublicMenuStudio({
             style={{
               background: design.bg_color,
               borderColor: design.border_color,
-              color: design.text_color,
+              color: pagePreviewText,
             }}
           >
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[10px] font-black uppercase tracking-[0.16em] opacity-75">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[10px] font-black uppercase tracking-[0.16em] opacity-80">
               <span>Live Page Structure Preview ({design.section_spacing} spacing)</span>
               <span style={{ color: design.accent_color }}>
                 {design.layout_mode} · {design.animation_intensity} motion
@@ -994,7 +1088,7 @@ export function PublicMenuStudio({
                   onClick={() => setActiveTab(tab.id as typeof activeTab)}
                   className="relative inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-black transition whitespace-nowrap"
                   style={{
-                    color: active ? '#FFFFFF' : theme.portal_text,
+                    color: active ? studioAccentText : theme.portal_text,
                   }}
                 >
                   {active && (
@@ -1507,13 +1601,23 @@ export function PublicMenuStudio({
                       <div className="mt-3">
                         <p
                           className="text-sm font-black"
-                          style={{ color: preset.design.text_color }}
+                          style={{
+                            color: ensureReadableTextColor(
+                              preset.design.text_color,
+                              preset.design.bg_color
+                            ),
+                          }}
                         >
                           {preset.name}
                         </p>
                         <p
                           className="mt-0.5 text-[11px] leading-snug line-clamp-2"
-                          style={{ color: preset.design.muted_text_color }}
+                          style={{
+                            color: ensureReadableMutedColor(
+                              preset.design.muted_text_color,
+                              preset.design.bg_color
+                            ),
+                          }}
                         >
                           {preset.subtitle}
                         </p>
@@ -1550,8 +1654,11 @@ export function PublicMenuStudio({
 
                   <div className="mt-4 flex flex-wrap items-center gap-3">
                     <label
-                      className="inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-black text-white transition hover:opacity-90"
-                      style={{ background: theme.portal_accent }}
+                      className="inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-black transition hover:opacity-90"
+                      style={{
+                        background: theme.portal_accent,
+                        color: studioAccentText,
+                      }}
                     >
                       <Upload className="h-4 w-4" />
                       {uploadingCover ? 'Uploading...' : 'Upload Cover Image'}
@@ -1632,6 +1739,7 @@ export function PublicMenuStudio({
                   style={{
                     background: design.hero_bg_color,
                     borderColor: theme.portal_border,
+                    color: getContrastTextColor(design.hero_bg_color),
                   }}
                 >
                   {design.cover_image_url ? (
@@ -1654,12 +1762,12 @@ export function PublicMenuStudio({
                       </div>
                     </>
                   ) : (
-                    <div className="p-6 text-center opacity-70">
-                      <ImagePlus className="mx-auto h-8 w-8 mb-2" />
-                      <p className="text-xs font-bold text-white/80">
+                    <div className="p-6 text-center">
+                      <ImagePlus className="mx-auto h-8 w-8 mb-2 opacity-80" />
+                      <p className="text-xs font-bold opacity-90">
                         No cover photo selected
                       </p>
-                      <p className="mt-1 text-[11px] text-white/55">
+                      <p className="mt-1 text-[11px] opacity-70">
                         Animated aura mesh gradients will render instead.
                       </p>
                     </div>
@@ -1676,50 +1784,132 @@ export function PublicMenuStudio({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.2 }}
-                className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3"
+                className="space-y-4"
               >
-                {colorFields.map((field) => {
-                  const currentValue = design[field.key];
-                  return (
-                    <div
-                      key={field.key}
-                      className="rounded-2xl border p-3.5"
+                <div
+                  className="flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between"
+                  style={{
+                    background: theme.portal_background,
+                    borderColor: theme.portal_border,
+                  }}
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-black">
+                      Smart Background-to-Text Contrast
+                    </p>
+                    <p className="mt-0.5 text-[11px] opacity-70">
+                      Automatically switches Main Text, Muted Copy, and Button Text between dark &amp; white when backgrounds change — or customize any text color manually below.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={autoTextSync}
+                      onClick={() => setAutoTextSync((v) => !v)}
+                      className="inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition"
                       style={{
-                        background: theme.portal_background,
-                        borderColor: theme.portal_border,
+                        borderColor: autoTextSync
+                          ? theme.portal_accent
+                          : theme.portal_border,
+                        background: autoTextSync
+                          ? theme.portal_accent_soft
+                          : theme.portal_surface,
                       }}
                     >
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="text-xs font-black">{field.label}</p>
-                          <p className="text-[11px] opacity-65 truncate">
-                            {field.hint}
-                          </p>
+                      <span>Auto-adapt text</span>
+                      <span
+                        className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                          autoTextSync ? '' : 'bg-black/20'
+                        }`}
+                        style={{
+                          background: autoTextSync ? theme.portal_accent : undefined,
+                        }}
+                      >
+                        <span
+                          className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                            autoTextSync ? 'translate-x-3.5' : 'translate-x-0.5'
+                          }`}
+                        />
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={autoFixTextContrast}
+                      className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-black transition hover:opacity-90"
+                      style={{
+                        background: theme.portal_accent,
+                        color: studioAccentText,
+                      }}
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Auto-Fix Contrast
+                    </button>
+                  </div>
+                </div>
+
+                {lowBodyContrast && (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-xs font-bold"
+                    style={{
+                      background: 'rgba(245,158,11,0.12)',
+                      borderColor: 'rgba(245,158,11,0.45)',
+                      color: theme.portal_text,
+                    }}
+                  >
+                    <span>
+                      Tip: Your chosen Main Text color has low contrast against Page Background or Card Surface. The live menu automatically protects readability, or click &ldquo;Auto-Fix Contrast&rdquo; to update the saved colors.
+                    </span>
+                  </div>
+                )}
+
+                <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {colorFields.map((field) => {
+                    const currentValue = design[field.key];
+                    const pickerHex = expandHex(currentValue, '#141720');
+                    return (
+                      <div
+                        key={field.key}
+                        className="min-w-0 rounded-2xl border p-3.5"
+                        style={{
+                          background: theme.portal_background,
+                          borderColor: theme.portal_border,
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-xs font-black">{field.label}</p>
+                            <p className="text-[11px] opacity-65 truncate">
+                              {field.hint}
+                            </p>
+                          </div>
+                          <input
+                            type="color"
+                            aria-label={field.label}
+                            value={pickerHex}
+                            onChange={(e) => updateColor(field.key, e.target.value)}
+                            className="h-10 w-12 shrink-0 cursor-pointer rounded-xl border bg-transparent p-0.5"
+                            style={{ borderColor: theme.portal_border }}
+                          />
                         </div>
                         <input
-                          type="color"
-                          aria-label={field.label}
+                          type="text"
                           value={currentValue}
                           onChange={(e) => updateColor(field.key, e.target.value)}
-                          className="h-10 w-12 shrink-0 cursor-pointer rounded-xl border bg-transparent p-0.5"
-                          style={{ borderColor: theme.portal_border }}
+                          aria-label={`${field.label} hex code`}
+                          className="mt-2.5 w-full rounded-xl border px-3 py-1.5 font-mono text-xs uppercase outline-none"
+                          style={{
+                            background: theme.portal_surface,
+                            borderColor: theme.portal_border,
+                            color: theme.portal_text,
+                          }}
                         />
                       </div>
-                      <input
-                        type="text"
-                        value={currentValue}
-                        onChange={(e) => updateColor(field.key, e.target.value)}
-                        aria-label={`${field.label} hex code`}
-                        className="mt-2.5 w-full rounded-xl border px-3 py-1.5 font-mono text-xs uppercase outline-none"
-                        style={{
-                          background: theme.portal_surface,
-                          borderColor: theme.portal_border,
-                          color: theme.portal_text,
-                        }}
-                      />
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </motion.div>
             )}
 
