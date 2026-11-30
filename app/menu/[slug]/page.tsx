@@ -2657,29 +2657,24 @@ export default function PublicMenuPage() {
                     )}
 
                     <div className="flex-1 flex flex-col p-4 min-w-0">
-                      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                      <div className="min-w-0">
+                        {!design.show_item_images && (
+                          <span
+                            className="mb-1.5 inline-block rounded-lg px-2 py-0.5 text-[10px] font-black uppercase tracking-wider"
+                            style={{
+                              background: accentSoftBg,
+                              color: surfaceAccent,
+                            }}
+                          >
+                            {discountLabel}
+                          </span>
+                        )}
                         <h3
                           className={`min-w-0 text-base font-black leading-snug break-words ${headingWeightClass}`}
                           style={{ fontFamily: headingFont, color: surfaceText }}
                         >
                           {item.name}
                         </h3>
-                        <div className="min-w-0 max-w-full text-right tabular-nums ml-auto">
-                          <span
-                            className="block text-[11px] line-through opacity-55 break-words [overflow-wrap:anywhere]"
-                            style={{ color: surfaceMuted }}
-                          >
-                            {restaurant.currency}
-                            {formatPrice(originalPrice)}
-                          </span>
-                          <span
-                            className="block text-sm sm:text-base font-black break-words [overflow-wrap:anywhere]"
-                            style={{ color: surfaceAccent }}
-                          >
-                            {restaurant.currency}
-                            {formatPrice(finalPrice)}
-                          </span>
-                        </div>
                       </div>
 
                       {item.description && (
@@ -2691,24 +2686,33 @@ export default function PublicMenuPage() {
                         </p>
                       )}
 
-                      <div className="mt-auto pt-4 flex flex-wrap items-center justify-between gap-2">
-                        {!design.show_item_images && (
+                      <div
+                        className="mt-auto pt-3.5 border-t flex flex-wrap items-center justify-between gap-2.5"
+                        style={{ borderColor: `${design.border_color}99` }}
+                      >
+                        <div className="min-w-0 max-w-full tabular-nums">
                           <span
-                            className="rounded-lg px-2 py-1 text-[10px] font-black uppercase"
-                            style={{
-                              background: accentSoftBg,
-                              color: surfaceAccent,
-                            }}
+                            className="block text-[11px] line-through opacity-55 break-words [overflow-wrap:anywhere]"
+                            style={{ color: surfaceMuted }}
                           >
-                            {discountLabel}
+                            {restaurant.currency}
+                            {formatPrice(originalPrice)}
                           </span>
-                        )}
+                          <span
+                            className="block text-sm sm:text-base font-black leading-tight break-words [overflow-wrap:anywhere]"
+                            style={{ color: surfaceAccent }}
+                          >
+                            {restaurant.currency}
+                            {formatPrice(finalPrice)}
+                          </span>
+                        </div>
+
                         <motion.button
                           whileHover={isSubtle ? undefined : { scale: 1.02 }}
                           whileTap={{ scale: 0.97 }}
                           type="button"
                           onClick={() => openExtrasSelector(item)}
-                          className="inline-flex w-full min-h-[40px] items-center justify-center gap-1.5 px-4 py-2 text-xs font-black whitespace-nowrap shadow-sm transition hover:opacity-95"
+                          className="inline-flex shrink-0 min-h-[40px] items-center justify-center gap-1.5 px-4 py-2 text-xs font-black whitespace-nowrap shadow-sm transition hover:opacity-95"
                           style={{
                             borderRadius: innerRadius,
                             background: accentGradient,
@@ -2831,10 +2835,16 @@ export default function PublicMenuPage() {
                               />
                             )}
 
-                            <div className="relative flex gap-3.5 sm:gap-4 min-w-0">
+                            <div
+                              className={`relative h-full min-w-0 grid gap-y-3 ${
+                                design.show_item_images
+                                  ? 'grid-cols-[84px_minmax(0,1fr)] sm:grid-cols-[112px_minmax(0,1fr)] gap-x-3.5 sm:gap-x-4 content-between'
+                                  : 'grid-cols-1 content-between'
+                              }`}
+                            >
                               {design.show_item_images && (
                                 <div
-                                  className="relative h-24 w-24 sm:h-28 sm:w-28 shrink-0 overflow-hidden border"
+                                  className="relative col-start-1 row-start-1 sm:row-span-2 h-[84px] w-[84px] sm:h-28 sm:w-28 shrink-0 overflow-hidden border"
                                   style={{
                                     borderRadius: innerRadius,
                                     background: design.bg_color,
@@ -2877,56 +2887,33 @@ export default function PublicMenuPage() {
                                 </div>
                               )}
 
-                              <div className="min-w-0 flex-1 flex flex-col">
-                                <div className="flex flex-wrap items-baseline justify-between gap-x-2.5 gap-y-1">
-                                  <div className="min-w-0">
-                                    {!design.show_item_images && discounted && (
-                                      <span
-                                        className="mb-1 inline-block rounded-md px-2 py-0.5 text-[9px] font-black uppercase tracking-wider"
-                                        style={{
-                                          background: accentSoftBg,
-                                          color: surfaceAccent,
-                                        }}
-                                      >
-                                        {discountLabel}
-                                      </span>
-                                    )}
-                                    <h3
-                                      className={`text-base sm:text-lg leading-snug break-words ${headingWeightClass}`}
-                                      style={{
-                                        fontFamily: headingFont,
-                                        color: surfaceText,
-                                      }}
-                                    >
-                                      {item.name}
-                                    </h3>
-                                  </div>
-
-                                  <motion.div
-                                    key={`${item.id}-price-${activeSize?.id || 'base'}`}
-                                    initial={{ opacity: 0.6, y: -3 }}
-                                    animate={{ opacity: 1, y: 0 }}
-                                    transition={{ duration: 0.18 }}
-                                    className="min-w-0 max-w-full ml-auto text-right tabular-nums"
+                              <div
+                                className={`min-w-0 ${
+                                  design.show_item_images
+                                    ? 'col-start-2 row-start-1'
+                                    : ''
+                                }`}
+                              >
+                                {!design.show_item_images && discounted && (
+                                  <span
+                                    className="mb-1 inline-block rounded-md px-2 py-0.5 text-[9px] font-black uppercase tracking-wider"
+                                    style={{
+                                      background: accentSoftBg,
+                                      color: surfaceAccent,
+                                    }}
                                   >
-                                    {discounted && (
-                                      <span
-                                        className="block text-[11px] line-through opacity-60 break-words [overflow-wrap:anywhere]"
-                                        style={{ color: surfaceMuted }}
-                                      >
-                                        {restaurant.currency}
-                                        {formatPrice(originalPrice)}
-                                      </span>
-                                    )}
-                                    <span
-                                      className="block text-sm sm:text-base font-black leading-tight break-words [overflow-wrap:anywhere]"
-                                      style={{ color: surfaceAccent }}
-                                    >
-                                      {restaurant.currency}
-                                      {formatPrice(finalPrice)}
-                                    </span>
-                                  </motion.div>
-                                </div>
+                                    {discountLabel}
+                                  </span>
+                                )}
+                                <h3
+                                  className={`text-base sm:text-lg leading-snug break-words ${headingWeightClass}`}
+                                  style={{
+                                    fontFamily: headingFont,
+                                    color: surfaceText,
+                                  }}
+                                >
+                                  {item.name}
+                                </h3>
 
                                 {item.description && (
                                   <p
@@ -2936,10 +2923,18 @@ export default function PublicMenuPage() {
                                     {item.description}
                                   </p>
                                 )}
+                              </div>
 
+                              <div
+                                className={`min-w-0 flex flex-col justify-end ${
+                                  design.show_item_images
+                                    ? 'col-span-2 sm:col-span-1 sm:col-start-2 sm:row-start-2'
+                                    : ''
+                                }`}
+                              >
                                 {/* Interactive Size Picker with spring layoutId highlight */}
                                 {sizes.length > 0 && (
-                                  <div className="mt-3 flex flex-wrap gap-1.5">
+                                  <div className="mb-3 flex flex-wrap gap-1.5">
                                     {sizes.map((size) => {
                                       const isSelectedSize = activeSize?.id === size.id;
                                       const sizePrice = getDiscountedPrice(item, {
@@ -2993,110 +2988,140 @@ export default function PublicMenuPage() {
                                   </div>
                                 )}
 
-                                {/* Morphing Add / Quantity Stepper */}
-                                <div className="mt-auto pt-3 flex flex-wrap items-center justify-between gap-2">
-                                  <AnimatePresence mode="wait" initial={false}>
-                                    {activeSizeQty === 0 ? (
-                                      <motion.button
-                                        key="add-btn"
-                                        initial={{ opacity: 0, scale: 0.94 }}
-                                        animate={{ opacity: 1, scale: 1 }}
-                                        exit={{ opacity: 0, scale: 0.94 }}
-                                        whileTap={{ scale: 0.96 }}
-                                        transition={{ duration: 0.16 }}
-                                        type="button"
-                                        onClick={() => openExtrasSelector(item)}
-                                        className="inline-flex min-h-[38px] items-center gap-1.5 px-4 py-2 text-xs font-black whitespace-nowrap shadow-sm"
-                                        style={{
-                                          borderRadius: innerRadius,
-                                          background: accentGradient,
-                                          color: buttonText,
-                                        }}
+                                {/* Price beside Morphing Add / Quantity Stepper */}
+                                <div
+                                  className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t pt-2.5 sm:border-t-0 sm:pt-1"
+                                  style={{ borderColor: `${design.border_color}88` }}
+                                >
+                                  <motion.div
+                                    key={`${item.id}-price-${activeSize?.id || 'base'}`}
+                                    initial={{ opacity: 0.6, y: -3 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    transition={{ duration: 0.18 }}
+                                    className="min-w-0 max-w-full tabular-nums"
+                                  >
+                                    {discounted && (
+                                      <span
+                                        className="block text-[11px] line-through opacity-60 break-words [overflow-wrap:anywhere]"
+                                        style={{ color: surfaceMuted }}
                                       >
-                                        <Plus className="h-3.5 w-3.5 shrink-0" />
-                                        <span>
-                                          {addons.length > 0
-                                            ? 'Customize & Add'
-                                            : activeSize
-                                            ? `Add ${activeSize.name}`
-                                            : 'Add'}
-                                        </span>
-                                      </motion.button>
-                                    ) : (
-                                      <motion.div
-                                        key="stepper-ctrl"
-                                        initial={{ opacity: 0, scale: 0.94 }}
-                                        animate={{ opacity: 1, scale: 1 }}
-                                        exit={{ opacity: 0, scale: 0.94 }}
-                                        transition={{ duration: 0.16 }}
-                                        className="flex items-center gap-2"
-                                      >
-                                        <div
-                                          className="inline-flex items-center border p-0.5"
-                                          style={{
-                                            borderRadius: innerRadius,
-                                            borderColor: `${design.accent_color}55`,
-                                            background: accentSoftBg,
-                                          }}
-                                        >
-                                          <button
-                                            type="button"
-                                            aria-label={`Remove one ${item.name}`}
-                                            onClick={() =>
-                                              decreaseQuantity(item.id, [], activeSize)
-                                            }
-                                            className="flex h-8 w-8 items-center justify-center rounded-lg transition hover:opacity-80"
-                                            style={{ color: surfaceAccent }}
-                                          >
-                                            <Minus className="h-3.5 w-3.5" />
-                                          </button>
-                                          <motion.span
-                                            key={activeSizeQty}
-                                            initial={{ scale: 0.8 }}
-                                            animate={{ scale: 1 }}
-                                            className="min-w-[26px] text-center text-xs font-black tabular-nums"
-                                            style={{ color: surfaceText }}
-                                          >
-                                            {activeSizeQty}
-                                          </motion.span>
-                                          <button
-                                            type="button"
-                                            aria-label={`Add one more ${item.name}`}
-                                            onClick={() => addToCart(item, [], activeSize)}
-                                            className="flex h-8 w-8 items-center justify-center rounded-lg transition hover:opacity-80"
-                                            style={{ color: surfaceAccent }}
-                                          >
-                                            <Plus className="h-3.5 w-3.5" />
-                                          </button>
-                                        </div>
-
-                                        {addons.length > 0 && (
-                                          <button
-                                            type="button"
-                                            onClick={() => openCustomizeModal(item)}
-                                            className="inline-flex min-h-[38px] items-center gap-1 border px-3 py-2 text-[11px] font-bold whitespace-nowrap transition hover:opacity-85"
-                                            style={{
-                                              borderRadius: innerRadius,
-                                              borderColor: design.border_color,
-                                              color: surfaceText,
-                                            }}
-                                          >
-                                            <SlidersHorizontal className="h-3 w-3 shrink-0" />
-                                            <span>Extras</span>
-                                          </button>
-                                        )}
-                                      </motion.div>
+                                        {restaurant.currency}
+                                        {formatPrice(originalPrice)}
+                                      </span>
                                     )}
-                                  </AnimatePresence>
-
-                                  {totalQty > activeSizeQty && (
                                     <span
-                                      className="text-[11px] font-bold tabular-nums"
+                                      className="block text-sm sm:text-base font-black leading-tight break-words [overflow-wrap:anywhere]"
                                       style={{ color: surfaceAccent }}
                                     >
-                                      {totalQty} in order
+                                      {restaurant.currency}
+                                      {formatPrice(finalPrice)}
                                     </span>
-                                  )}
+                                  </motion.div>
+
+                                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                    {totalQty > activeSizeQty && (
+                                      <span
+                                        className="text-[11px] font-bold tabular-nums"
+                                        style={{ color: surfaceAccent }}
+                                      >
+                                        {totalQty} in order
+                                      </span>
+                                    )}
+
+                                    <AnimatePresence mode="wait" initial={false}>
+                                      {activeSizeQty === 0 ? (
+                                        <motion.button
+                                          key="add-btn"
+                                          initial={{ opacity: 0, scale: 0.94 }}
+                                          animate={{ opacity: 1, scale: 1 }}
+                                          exit={{ opacity: 0, scale: 0.94 }}
+                                          whileTap={{ scale: 0.96 }}
+                                          transition={{ duration: 0.16 }}
+                                          type="button"
+                                          onClick={() => openExtrasSelector(item)}
+                                          className="inline-flex min-h-[38px] items-center gap-1.5 px-4 py-2 text-xs font-black whitespace-nowrap shadow-sm"
+                                          style={{
+                                            borderRadius: innerRadius,
+                                            background: accentGradient,
+                                            color: buttonText,
+                                          }}
+                                        >
+                                          <Plus className="h-3.5 w-3.5 shrink-0" />
+                                          <span>
+                                            {addons.length > 0
+                                              ? 'Customize & Add'
+                                              : activeSize
+                                              ? `Add ${activeSize.name}`
+                                              : 'Add'}
+                                          </span>
+                                        </motion.button>
+                                      ) : (
+                                        <motion.div
+                                          key="stepper-ctrl"
+                                          initial={{ opacity: 0, scale: 0.94 }}
+                                          animate={{ opacity: 1, scale: 1 }}
+                                          exit={{ opacity: 0, scale: 0.94 }}
+                                          transition={{ duration: 0.16 }}
+                                          className="flex items-center gap-2"
+                                        >
+                                          <div
+                                            className="inline-flex items-center border p-0.5"
+                                            style={{
+                                              borderRadius: innerRadius,
+                                              borderColor: `${design.accent_color}55`,
+                                              background: accentSoftBg,
+                                            }}
+                                          >
+                                            <button
+                                              type="button"
+                                              aria-label={`Remove one ${item.name}`}
+                                              onClick={() =>
+                                                decreaseQuantity(item.id, [], activeSize)
+                                              }
+                                              className="flex h-8 w-8 items-center justify-center rounded-lg transition hover:opacity-80"
+                                              style={{ color: surfaceAccent }}
+                                            >
+                                              <Minus className="h-3.5 w-3.5" />
+                                            </button>
+                                            <motion.span
+                                              key={activeSizeQty}
+                                              initial={{ scale: 0.8 }}
+                                              animate={{ scale: 1 }}
+                                              className="min-w-[26px] text-center text-xs font-black tabular-nums"
+                                              style={{ color: surfaceText }}
+                                            >
+                                              {activeSizeQty}
+                                            </motion.span>
+                                            <button
+                                              type="button"
+                                              aria-label={`Add one more ${item.name}`}
+                                              onClick={() => addToCart(item, [], activeSize)}
+                                              className="flex h-8 w-8 items-center justify-center rounded-lg transition hover:opacity-80"
+                                              style={{ color: surfaceAccent }}
+                                            >
+                                              <Plus className="h-3.5 w-3.5" />
+                                            </button>
+                                          </div>
+
+                                          {addons.length > 0 && (
+                                            <button
+                                              type="button"
+                                              onClick={() => openCustomizeModal(item)}
+                                              className="inline-flex min-h-[38px] items-center gap-1 border px-3 py-2 text-[11px] font-bold whitespace-nowrap transition hover:opacity-85"
+                                              style={{
+                                                borderRadius: innerRadius,
+                                                borderColor: design.border_color,
+                                                color: surfaceText,
+                                              }}
+                                            >
+                                              <SlidersHorizontal className="h-3 w-3 shrink-0" />
+                                              <span>Extras</span>
+                                            </button>
+                                          )}
+                                        </motion.div>
+                                      )}
+                                    </AnimatePresence>
+                                  </div>
                                 </div>
                               </div>
                             </div>
